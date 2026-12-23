@@ -20,6 +20,8 @@
 #include "PluralForms.h"
 #include "EntryListView.h"
 
+class SpellChecker;
+
 class MainWindow : public BWindow {
 public:
 	MainWindow();
@@ -89,6 +91,7 @@ private:
 	POFile fPoFile;
 	Config fConfig;
 	PluralForms fPluralForms;
+	SpellChecker* fSpellChecker;
 
 	BString fCurrentPath;
 	bool fHasFile;

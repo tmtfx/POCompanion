@@ -11,6 +11,8 @@
 #include "SettingsWindow.h"
 #include "FindReplaceWindow.h"
 #include "SortOrderWindow.h"
+#include "SpellChecker.h"
+#include "SpellcheckSettingsWindow.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -20,8 +22,10 @@
 #include <FindDirectory.h>
 #include <Font.h>
 #include <LayoutBuilder.h>
+#include <MenuItem.h>
 #include <Node.h>
 #include <Path.h>
+#include <PopUpMenu.h>
 #include <Roster.h>
 #include <ScrollView.h>
 #include <View.h>
@@ -71,11 +75,13 @@ private:
 
 
 // Notifies the window on every keystroke so unsaved changes can be tracked
-// and periodically flushed to the .temp backup file.
+// and periodically flushed to the .temp backup file. Also drives live
+// spellcheck highlighting and a right-click suggestion menu, when a
+// SpellChecker is supplied (NULL disables both, cheaply).
 class EditableTextView : public BTextView {
 public:
-	EditableTextView(const char* name, BMessenger target)
-		: BTextView(name), fTarget(target), fSuppressNotify(false) {}
+	EditableTextView(const char* name, BMessenger target, SpellChecker* spellChecker)
+		: BTextView(name), fTarget(target), fSuppressNotify(false), fSpellChecker(spellChecker) {}
 
 	// BTextView::SetText() is itself implemented in terms of InsertText(),
 	// so loading an entry's existing translation must not be mistaken for a
@@ -85,6 +91,7 @@ public:
 		fSuppressNotify = true;
 		SetText(text);
 		fSuppressNotify = false;
+		UpdateSpellingHighlights();
 	}
 
 	virtual void InsertText(const char* text, int32 length, int32 offset,
@@ -102,9 +109,97 @@ public:
 			fTarget.SendMessage(kMsgTranslationChanged);
 	}
 
+	void UpdateSpellingHighlights()
+	{
+		BFont plainFont;
+		GetFontAndColor(0, &plainFont);
+		rgb_color black = { 0, 0, 0, 255 };
+
+		int32 length = TextLength();
+		if (length == 0)
+			return;
+		SetFontAndColor(0, length, &plainFont, B_FONT_ALL, &black);
+
+		if (fSpellChecker == NULL || !fSpellChecker->IsLoaded())
+			return;
+
+		BFont boldFont(plainFont);
+		boldFont.SetFace(B_BOLD_FACE);
+		rgb_color red = { 200, 0, 0, 255 };
+
+		BString text(Text());
+		std::vector<MisspelledRange> ranges = fSpellChecker->FindMisspelledWords(text);
+		for (size_t i = 0; i < ranges.size(); i++) {
+			SetFontAndColor(ranges[i].start, ranges[i].start + ranges[i].length, &boldFont,
+				B_FONT_ALL, &red);
+		}
+	}
+
+	virtual void MouseDown(BPoint where)
+	{
+		BMessage* currentMessage = Window() != NULL ? Window()->CurrentMessage() : NULL;
+		int32 buttons = 0;
+		if (currentMessage != NULL)
+			currentMessage->FindInt32("buttons", &buttons);
+
+		if ((buttons & B_SECONDARY_MOUSE_BUTTON) != 0 && fSpellChecker != NULL
+				&& fSpellChecker->IsLoaded() && _ShowSuggestionMenu(where)) {
+			return;
+		}
+
+		BTextView::MouseDown(where);
+	}
+
 private:
+	bool _ShowSuggestionMenu(BPoint where)
+	{
+		int32 offset = OffsetAt(where);
+		BString text(Text());
+		int32 start, length;
+		if (!fSpellChecker->WordAt(text, offset, start, length))
+			return false;
+
+		BString word(text.String() + start, length);
+		if (fSpellChecker->Check(word))
+			return false;
+
+		std::vector<BString> suggestions = fSpellChecker->Suggestions(word);
+		BPopUpMenu* menu = new BPopUpMenu("suggestions", false, false);
+		if (suggestions.empty()) {
+			BMenuItem* none = new BMenuItem("No suggestions", NULL);
+			none->SetEnabled(false);
+			menu->AddItem(none);
+		} else {
+			for (size_t i = 0; i < suggestions.size() && i < 8; i++)
+				menu->AddItem(new BMenuItem(suggestions[i].String(), NULL));
+		}
+		menu->AddSeparatorItem();
+		menu->AddItem(new BMenuItem("Add to dictionary", NULL));
+
+		BPoint screenPoint(where);
+		ConvertToScreen(&screenPoint);
+		BMenuItem* chosen = menu->Go(screenPoint, false, false, false);
+
+		if (chosen != NULL) {
+			BString label(chosen->Label());
+			if (label == "Add to dictionary") {
+				fSpellChecker->AddToPersonalDictionary(word);
+			} else {
+				Select(start, start + length);
+				Delete();
+				Insert(start, label.String(), label.Length());
+				Select(start + label.Length(), start + label.Length());
+			}
+			UpdateSpellingHighlights();
+		}
+
+		delete menu;
+		return true;
+	}
+
 	BMessenger fTarget;
 	bool fSuppressNotify;
+	SpellChecker* fSpellChecker;
 };
 
 
@@ -137,6 +232,7 @@ MainWindow::MainWindow()
 	:
 	BWindow(BRect(80, 60, 1100, 760), kAppName, B_TITLED_WINDOW,
 		B_ASYNCHRONOUS_CONTROLS | B_QUIT_ON_WINDOW_CLOSE),
+	fSpellChecker(NULL),
 	fHasFile(false),
 	fDirty(false),
 	fCurrentEntryIndex(-1),
@@ -155,6 +251,10 @@ MainWindow::MainWindow()
 	if (!pluralPath.IsEmpty())
 		fPluralForms.LoadFromFile(pluralPath.String());
 
+	fSpellChecker = new SpellChecker();
+	if (fConfig.SpellCheckingEnabled() && !fConfig.SpellDictionary().IsEmpty())
+		fSpellChecker->LoadDictionary(fConfig.SpellDictionary());
+
 	SetSizeLimits(640, 100000, 420, 100000);
 
 	_BuildMenuBar();
@@ -172,6 +272,7 @@ MainWindow::~MainWindow()
 	delete fOpenPanel;
 	delete fSavePanel;
 	delete fPulseRunner;
+	delete fSpellChecker;
 }
 
 
@@ -272,6 +373,8 @@ MainWindow::_BuildMenuBar()
 	settingsMenu->AddItem(new BMenuItem("General" B_UTF8_ELLIPSIS, new BMessage(kMsgGeneralSettings)));
 	settingsMenu->AddItem(new BMenuItem("Translator profile" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgUserSettings)));
+	settingsMenu->AddItem(new BMenuItem("Spellcheck" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgSpellcheckSettings)));
 	fMenuBar->AddItem(settingsMenu);
 
 	BMenu* aboutMenu = new BMenu("About");
@@ -597,6 +700,34 @@ MainWindow::MessageReceived(BMessage* message)
 			(new UserProfileWindow(fConfig, BMessenger(this)))->Show();
 			break;
 
+		case kMsgSpellcheckSettings:
+			(new SpellcheckSettingsWindow(fConfig, BMessenger(this)))->Show();
+			break;
+
+		case kMsgSaveSpellcheckSettings:
+		{
+			bool enabled = false;
+			BString dictionary;
+			message->FindBool("enabled", &enabled);
+			message->FindString("dictionary", &dictionary);
+
+			fConfig.SetSpellCheckingEnabled(enabled);
+			fConfig.SetSpellDictionary(dictionary);
+			fConfig.Save();
+
+			if (enabled && !dictionary.IsEmpty()) {
+				BString error = fSpellChecker->LoadDictionary(dictionary);
+				if (!error.IsEmpty())
+					(new BAlert("Spellcheck", error.String(), "OK"))->Go();
+			} else {
+				fSpellChecker->UnloadDictionary();
+			}
+
+			for (size_t i = 0; i < fTranslationTextViews.size(); i++)
+				static_cast<EditableTextView*>(fTranslationTextViews[i])->UpdateSpellingHighlights();
+			break;
+		}
+
 		case kMsgSaveProfile:
 		{
 			BString value;
@@ -738,6 +869,12 @@ MainWindow::MessageReceived(BMessage* message)
 					_WriteBackup();
 					_UpdateTitle();
 					_UpdateStatusBar();
+				}
+				if (fConfig.SpellCheckingEnabled()) {
+					for (size_t i = 0; i < fTranslationTextViews.size(); i++) {
+						static_cast<EditableTextView*>(fTranslationTextViews[i])
+							->UpdateSpellingHighlights();
+					}
 				}
 			}
 			break;
@@ -1194,7 +1331,7 @@ void
 MainWindow::_AddEditableTab(BTabView* tabView, std::vector<BTextView*>& list, const char* label,
 	const BString& text)
 {
-	EditableTextView* textView = new EditableTextView(label, BMessenger(this));
+	EditableTextView* textView = new EditableTextView(label, BMessenger(this), fSpellChecker);
 	textView->SetTextSilently(text.String());
 	textView->SetWordWrap(true);
 	BScrollView* scroll = new BScrollView(label, textView, 0, false, true);

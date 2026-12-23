@@ -46,6 +46,7 @@ enum {
 	// Settings menu
 	kMsgGeneralSettings = 'sGen',
 	kMsgUserSettings = 'sUsr',
+	kMsgSpellcheckSettings = 'sSpl',
 
 	// About menu
 	kMsgHelp = 'aHlp',
@@ -90,6 +91,7 @@ enum {
 
 	// Settings window
 	kMsgSaveGeneralSettings = 'sgSv',
+	kMsgSaveSpellcheckSettings = 'ssSv',
 
 	// About window
 	kMsgCloseAbout = 'abCl',

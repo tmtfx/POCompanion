@@ -227,6 +227,9 @@ void Config::SetModifierKey(int32 value) { _SetInt("General", "modifierkey", val
 bool Config::SpellCheckingEnabled() const { return _GetBool("General", "spellchecking", false); }
 void Config::SetSpellCheckingEnabled(bool value) { _SetBool("General", "spellchecking", value); }
 
+BString Config::SpellDictionary() const { return _Get("Translator", "spell_dictionary", ""); }
+void Config::SetSpellDictionary(const BString& value) { _Set("Translator", "spell_dictionary", value.String()); }
+
 bool Config::MimeCheckEnabled() const { return _GetBool("General", "mimecheck", true); }
 void Config::SetMimeCheckEnabled(bool value) { _SetBool("General", "mimecheck", value); }
 

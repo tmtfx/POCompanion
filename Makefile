@@ -10,11 +10,12 @@ INCLUDES := \
 	-I$(HAIKU_HEADERS)/os/support \
 	-I$(HAIKU_HEADERS)/os/locale \
 	-I$(HAIKU_HEADERS)/os/translation \
+	-I$(HAIKU_HEADERS)/enchant-2 \
 	-I$(HAIKU_HEADERS)
 
 CXX := g++
 CXXFLAGS := -std=c++17 -Wall -O0 -g $(INCLUDES)
-LDFLAGS := -lbe -ltracker -ltranslation -lstdc++
+LDFLAGS := -lbe -ltracker -ltranslation -lenchant-2 -lstdc++
 
 SRCDIR := src
 OBJDIR := objects

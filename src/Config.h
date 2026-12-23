@@ -29,6 +29,8 @@ public:
 	void SetModifierKey(int32 value);
 	bool SpellCheckingEnabled() const;
 	void SetSpellCheckingEnabled(bool value);
+	BString SpellDictionary() const;		// enchant language tag, e.g. "en_US"
+	void SetSpellDictionary(const BString& value);
 	bool MimeCheckEnabled() const;
 	void SetMimeCheckEnabled(bool value);
 	bool CheckLangEnabled() const;
