@@ -18,6 +18,7 @@
 #include <Entry.h>
 #include <File.h>
 #include <FindDirectory.h>
+#include <Font.h>
 #include <LayoutBuilder.h>
 #include <Node.h>
 #include <Path.h>
@@ -310,6 +311,15 @@ MainWindow::_BuildLayout()
 	fTranslatorCommentView = new BTextView("tcomment");
 	fTranslatorCommentView->MakeEditable(false);
 	fTranslatorCommentView->SetWordWrap(true);
+
+	// Smaller font on the tab view itself (not just in a custom DrawLabel)
+	// so BTabView's own tab-width layout measures against it too - the
+	// four labels need to actually fit the available width, not just be
+	// drawn smaller inside tabs that are still sized for the default font.
+	// Matches HaiPO's own fix for the same tabs (its infoTab class).
+	BFont smallFont(be_plain_font);
+	smallFont.SetSize(10.0f);
+	fInfoTabView->SetFont(&smallFont);
 
 	fInfoTabView->AddTab(new BScrollView("previousscroll", fPreviousView, 0, false, true));
 	fInfoTabView->TabAt(0)->SetLabel("Previous source");
