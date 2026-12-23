@@ -6,6 +6,8 @@
 #include <vector>
 #include <utility>
 
+#include "POEntry.h"
+
 // Small hand-written INI reader/writer, schema-compatible with HaiPO's
 // sample_config.ini ([General]/[Listing]/[Translator] sections), persisted
 // under B_USER_NONPACKAGED_DATA_DIRECTORY/POCompanion/config.ini.
@@ -43,6 +45,12 @@ public:
 	void SetShowTranslated(bool value);
 	bool ShowObsolete() const;
 	void SetShowObsolete(bool value);
+
+	// Sort-by-status (View menu's "Sort" item + its drag-order popup)
+	bool SortByStateEnabled() const;
+	void SetSortByStateEnabled(bool value);
+	std::vector<POEntryState> SortStateOrder() const;
+	void SetSortStateOrder(const std::vector<POEntryState>& order);
 
 	// [Translator]
 	BString TranslatorName() const;

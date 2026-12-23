@@ -27,6 +27,7 @@ public:
 
 	virtual void MessageReceived(BMessage* message);
 	virtual bool QuitRequested();
+	virtual void MenusBeginning();
 
 	void OpenFile(const char* path);
 
@@ -74,6 +75,11 @@ private:
 	void _HandleFindNext(BMessage* message);
 	void _HandleReplace(BMessage* message);
 
+	void _RebuildSortMenu();
+	std::vector<POEntryState> _VisibleSortStates() const;
+	void _HandleSortToggle(BMessage* message);
+	void _HandleSortMove(BMessage* message);
+
 	BString _BackupPath() const;
 	void _WriteBackup();
 	void _RemoveBackup(const BString& path);
@@ -100,6 +106,7 @@ private:
 	BMenuItem* fUntranslatedFilterItem;
 	BMenuItem* fTranslatedFilterItem;
 	BMenuItem* fObsoleteFilterItem;
+	BMenuItem* fSortItem;
 	std::vector<BMenuItem*> fFileDependentItems;
 
 	EntryListView* fEntryList;

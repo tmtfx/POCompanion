@@ -10,6 +10,7 @@
 #include "UserProfileWindow.h"
 #include "SettingsWindow.h"
 #include "FindReplaceWindow.h"
+#include "SortOrderWindow.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -26,6 +27,7 @@
 
 #include <kernel/OS.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -158,6 +160,7 @@ MainWindow::MainWindow()
 	_BuildLayout();
 	_UpdateWindowEnabled(false);
 	_UpdateMenuChecks();
+	_RebuildSortMenu();
 
 	fPulseRunner = new BMessageRunner(BMessenger(this), new BMessage('ptck'), 1000000);
 }
@@ -259,6 +262,9 @@ MainWindow::_BuildMenuBar()
 	viewMenu->AddItem(fTranslatedFilterItem);
 	fObsoleteFilterItem = new BMenuItem("Obsolete", new BMessage(kMsgToggleObsoleteFilter));
 	viewMenu->AddItem(fObsoleteFilterItem);
+	viewMenu->AddSeparatorItem();
+	fSortItem = new BMenuItem(BuildDisabledSortMenu(), new BMessage(kMsgSortToggle));
+	viewMenu->AddItem(fSortItem);
 	fMenuBar->AddItem(viewMenu);
 
 	BMenu* settingsMenu = new BMenu("Settings");
@@ -380,6 +386,7 @@ MainWindow::_UpdateMenuChecks()
 	fUntranslatedFilterItem->SetMarked(fConfig.ShowUntranslated());
 	fTranslatedFilterItem->SetMarked(fConfig.ShowTranslated());
 	fObsoleteFilterItem->SetMarked(fConfig.ShowObsolete());
+	fSortItem->SetMarked(fConfig.SortByStateEnabled());
 }
 
 
@@ -549,6 +556,14 @@ MainWindow::MessageReceived(BMessage* message)
 			fConfig.Save();
 			_UpdateMenuChecks();
 			_ReloadEntryList();
+			break;
+
+		case kMsgSortToggle:
+			_HandleSortToggle(message);
+			break;
+
+		case kMsgSortMove:
+			_HandleSortMove(message);
 			break;
 
 		case kMsgGeneralSettings:
@@ -775,6 +790,15 @@ MainWindow::QuitRequested()
 	}
 	be_app->PostMessage(B_QUIT_REQUESTED);
 	return true;
+}
+
+
+void
+MainWindow::MenusBeginning()
+{
+	BWindow::MenusBeginning();
+	fprintf(stderr, "[MainWindow] MenusBeginning\n");
+	_RebuildSortMenu();
 }
 
 
@@ -1075,15 +1099,29 @@ MainWindow::_ReloadEntryList()
 
 	std::vector<POEntry>& entries = fPoFile.Entries();
 	for (size_t i = 0; i < entries.size(); i++) {
-		if (!_PassesFilter(entries[i]))
-			continue;
-		fVisibleEntries.push_back((int32)i);
+		if (_PassesFilter(entries[i]))
+			fVisibleEntries.push_back((int32)i);
+	}
 
-		BString label = entries[i].msgid;
+	if (fConfig.SortByStateEnabled()) {
+		std::vector<POEntryState> order = fConfig.SortStateOrder();
+		std::stable_sort(fVisibleEntries.begin(), fVisibleEntries.end(),
+			[&order, &entries](int32 a, int32 b) {
+				POEntryState stateA = entries[a].State();
+				POEntryState stateB = entries[b].State();
+				size_t rankA = std::find(order.begin(), order.end(), stateA) - order.begin();
+				size_t rankB = std::find(order.begin(), order.end(), stateB) - order.begin();
+				return rankA < rankB;
+			});
+	}
+
+	for (size_t i = 0; i < fVisibleEntries.size(); i++) {
+		int32 entryIndex = fVisibleEntries[i];
+		BString label = entries[entryIndex].msgid;
 		if (label.IsEmpty())
 			label = "(empty)";
-		fEntryList->AddItem(new EntryItem(label.String(), (int32)i, entries[i].State(),
-			entries[i].HasPlural()));
+		fEntryList->AddItem(new EntryItem(label.String(), entryIndex, entries[entryIndex].State(),
+			entries[entryIndex].HasPlural()));
 	}
 
 	_UpdateStatusBar();
@@ -1527,4 +1565,110 @@ MainWindow::_HandleReplace(BMessage* message)
 	}
 
 	_HandleFindNext(message);
+}
+
+
+std::vector<POEntryState>
+MainWindow::_VisibleSortStates() const
+{
+	// Only the states currently visible in the View menu's own filters make
+	// sense to offer for reordering - a hidden state's position wouldn't be
+	// observable anyway.
+	std::vector<POEntryState> fullOrder = fConfig.SortStateOrder();
+	std::vector<POEntryState> visibleOrder;
+	for (size_t i = 0; i < fullOrder.size(); i++) {
+		POEntryState state = fullOrder[i];
+		bool visible = false;
+		switch (state) {
+			case kStateUntranslated: visible = fConfig.ShowUntranslated(); break;
+			case kStateFuzzy: visible = fConfig.ShowFuzzy(); break;
+			case kStateTranslated: visible = fConfig.ShowTranslated(); break;
+			case kStateObsolete: visible = fConfig.ShowObsolete(); break;
+		}
+		if (visible)
+			visibleOrder.push_back(state);
+	}
+	return visibleOrder;
+}
+
+
+void
+MainWindow::_RebuildSortMenu()
+{
+	// BMenuItem has no SetSubmenu() - the only way to swap which menu is
+	// attached to "Sort" is to remove/delete the old item (which also
+	// deletes the BMenu it owned) and build a fresh one.
+	BMenu* parent = fSortItem->Menu();
+	int32 index = parent != NULL ? parent->IndexOf(fSortItem) : -1;
+	if (parent != NULL)
+		parent->RemoveItem(fSortItem);
+	delete fSortItem;
+
+	bool enabled = fConfig.SortByStateEnabled();
+	BMenu* submenu = enabled
+		? BuildEnabledSortMenu(_VisibleSortStates(), BMessenger(this))
+		: BuildDisabledSortMenu();
+
+	fSortItem = new BMenuItem(submenu, new BMessage(kMsgSortToggle));
+	fSortItem->SetMarked(enabled);
+	if (parent != NULL)
+		parent->AddItem(fSortItem, index);
+}
+
+
+void
+MainWindow::_HandleSortToggle(BMessage* message)
+{
+	fConfig.SetSortByStateEnabled(!fConfig.SortByStateEnabled());
+	fConfig.Save();
+	_RebuildSortMenu();
+	_ReloadEntryList();
+}
+
+
+void
+MainWindow::_HandleSortMove(BMessage* message)
+{
+	int32 stateInt, direction;
+	if (message->FindInt32("state", &stateInt) != B_OK
+			|| message->FindInt32("direction", &direction) != B_OK) {
+		return;
+	}
+	POEntryState state = (POEntryState)stateInt;
+
+	// Swap within the currently-visible subsequence (what the user actually
+	// sees ranked in the menu), then merge back into the full 4-state
+	// preference, keeping any hidden states' relative order and appending
+	// them after - so they slot back in predictably if that filter is
+	// re-enabled later.
+	std::vector<POEntryState> visible = _VisibleSortStates();
+	std::vector<POEntryState>::iterator it = std::find(visible.begin(), visible.end(), state);
+	if (it == visible.end())
+		return;
+	size_t index = it - visible.begin();
+
+	if (direction < 0) {
+		if (index == 0)
+			return;
+		std::swap(visible[index], visible[index - 1]);
+	} else {
+		if (index + 1 >= visible.size())
+			return;
+		std::swap(visible[index], visible[index + 1]);
+	}
+
+	std::vector<POEntryState> fullOrder = fConfig.SortStateOrder();
+	std::vector<POEntryState> merged = visible;
+	for (size_t i = 0; i < fullOrder.size(); i++) {
+		POEntryState s = fullOrder[i];
+		if (std::find(visible.begin(), visible.end(), s) == visible.end())
+			merged.push_back(s);
+	}
+
+	fConfig.SetSortStateOrder(merged);
+	fConfig.Save();
+
+	_RebuildSortMenu();
+	if (fConfig.SortByStateEnabled())
+		_ReloadEntryList();
 }

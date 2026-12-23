@@ -38,6 +38,11 @@ enum {
 	kMsgToggleTranslatedFilter = 'vTra',
 	kMsgToggleObsoleteFilter = 'vObs',
 
+	// "Sort" submenu (two static BMenus of plain BMenuItems, swapped onto
+	// the "Sort" item depending on its flag - see SortOrderWindow.h)
+	kMsgSortToggle = 'srTg',
+	kMsgSortMove = 'srMv',
+
 	// Settings menu
 	kMsgGeneralSettings = 'sGen',
 	kMsgUserSettings = 'sUsr',

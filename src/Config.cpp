@@ -6,6 +6,7 @@
 #include <Path.h>
 #include <Directory.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cctype>
 
@@ -250,6 +251,79 @@ void Config::SetShowTranslated(bool value) { _SetBool("Listing", "translated", v
 
 bool Config::ShowObsolete() const { return _GetBool("Listing", "obsolete", false); }
 void Config::SetShowObsolete(bool value) { _SetBool("Listing", "obsolete", value); }
+
+static const char*
+StateName(POEntryState state)
+{
+	switch (state) {
+		case kStateUntranslated: return "Untranslated";
+		case kStateFuzzy: return "Fuzzy";
+		case kStateTranslated: return "Translated";
+		case kStateObsolete: return "Obsolete";
+	}
+	return "Untranslated";
+}
+
+
+static bool
+StateFromName(const BString& name, POEntryState& state)
+{
+	if (name == "Untranslated") { state = kStateUntranslated; return true; }
+	if (name == "Fuzzy") { state = kStateFuzzy; return true; }
+	if (name == "Translated") { state = kStateTranslated; return true; }
+	if (name == "Obsolete") { state = kStateObsolete; return true; }
+	return false;
+}
+
+
+bool Config::SortByStateEnabled() const { return _GetBool("Listing", "sortenabled", false); }
+void Config::SetSortByStateEnabled(bool value) { _SetBool("Listing", "sortenabled", value); }
+
+
+std::vector<POEntryState>
+Config::SortStateOrder() const
+{
+	std::vector<POEntryState> order;
+	BString csv = _Get("Listing", "sortorder", "Untranslated,Fuzzy,Translated,Obsolete");
+
+	int32 start = 0;
+	int32 len = csv.Length();
+	for (int32 i = 0; i <= len; i++) {
+		if (i == len || csv[i] == ',') {
+			BString token(csv.String() + start, i - start);
+			POEntryState state;
+			if (StateFromName(token, state)
+					&& std::find(order.begin(), order.end(), state) == order.end()) {
+				order.push_back(state);
+			}
+			start = i + 1;
+		}
+	}
+
+	// make sure every state is present even if the stored value was
+	// malformed or incomplete, so callers always get a total order
+	static const POEntryState kAll[] =
+		{ kStateUntranslated, kStateFuzzy, kStateTranslated, kStateObsolete };
+	for (size_t i = 0; i < 4; i++) {
+		if (std::find(order.begin(), order.end(), kAll[i]) == order.end())
+			order.push_back(kAll[i]);
+	}
+
+	return order;
+}
+
+
+void
+Config::SetSortStateOrder(const std::vector<POEntryState>& order)
+{
+	BString csv;
+	for (size_t i = 0; i < order.size(); i++) {
+		if (i > 0)
+			csv << ",";
+		csv << StateName(order[i]);
+	}
+	_Set("Listing", "sortorder", csv.String());
+}
 
 // ---------------------------------------------------------------------
 // [Translator]
