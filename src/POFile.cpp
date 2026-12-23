@@ -43,7 +43,7 @@ StartsWithWord(const BString& line, const char* word)
 	if (strncmp(line.String(), word, wlen) != 0)
 		return false;
 	char next = (line.Length() > (int32)wlen) ? line[(int32)wlen] : '\0';
-	return next == '\0' || next == ' ' || next == '\t' || next == '[';
+	return next == '\0' || next == ' ' || next == '\t';
 }
 
 
@@ -277,7 +277,7 @@ DispatchContentLine(const BString& line, POEntry& entry, AppendTarget& target)
 	} else if (StartsWithWord(line, "msgid")) {
 		entry.msgid = UnescapeCString(ExtractQuotedLiteral(line, 5, endIdx));
 		target.SetSingle(&entry.msgid);
-	} else if (StartsWithWord(line, "msgstr[")) {
+	} else if (line.StartsWith("msgstr[")) {
 		int32 br = line.FindFirst('[');
 		int32 idx = atoi(line.String() + br + 1);
 		if ((int32)entry.msgstr.size() <= idx)
