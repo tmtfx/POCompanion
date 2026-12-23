@@ -1,0 +1,130 @@
+#ifndef POCOMPANION_MAINWINDOW_H
+#define POCOMPANION_MAINWINDOW_H
+
+#include <Window.h>
+#include <FilePanel.h>
+#include <Messenger.h>
+#include <MenuBar.h>
+#include <Menu.h>
+#include <MenuItem.h>
+#include <TabView.h>
+#include <TextView.h>
+#include <StatusBar.h>
+#include <StringView.h>
+#include <MessageRunner.h>
+
+#include <vector>
+
+#include "POFile.h"
+#include "Config.h"
+#include "PluralForms.h"
+#include "EntryListView.h"
+
+class MainWindow : public BWindow {
+public:
+	MainWindow();
+	virtual ~MainWindow();
+
+	virtual void MessageReceived(BMessage* message);
+	virtual bool QuitRequested();
+
+	void OpenFile(const char* path);
+
+private:
+	void _BuildMenuBar();
+	void _BuildLayout();
+	void _PopulateRecentMenu();
+
+	void _OpenPanel();
+	void _SavePanel();
+	void _DoOpen(const char* path);
+	bool _Save(bool saveAs, const char* newPath = NULL);
+	void _Close();
+	void _UpdateTitle();
+	void _UpdateWindowEnabled(bool hasFile);
+	void _UpdateMenuChecks();
+
+	void _ReloadEntryList();
+	bool _PassesFilter(const POEntry& entry) const;
+	void _SelectEntryByIndex(int32 entryIndex);
+	void _PullCurrentEditorTextIntoModel();
+	void _LoadEntryIntoEditors(int32 entryIndex);
+	void _ClearEditors();
+	void _RefreshEntryItemState(int32 entryIndex);
+	int32 _RowForEntryIndex(int32 entryIndex) const;
+	void _AddReadOnlyTab(BTabView* tabView, std::vector<BTextView*>& list, const char* label,
+		const BString& text);
+	void _AddEditableTab(BTabView* tabView, std::vector<BTextView*>& list, const char* label,
+		const BString& text);
+
+	void _GoToEntry(int32 delta);
+	void _GoToNextNeedingWork();
+	void _ToggleFuzzy();
+	void _CopyFromSource();
+	void _CompileMo();
+	void _EnsureTranslatorProfile();
+	void _UpdateStatusBar();
+
+	void _ShowPoProperties();
+	void _ShowPoHeader();
+	void _ShowTranslatorComment();
+	void _ShowFindSource();
+	void _ShowFindReplaceTranslation();
+
+	void _HandleFindNext(BMessage* message);
+	void _HandleReplace(BMessage* message);
+
+	BString _BackupPath() const;
+	void _WriteBackup();
+	void _RemoveBackup(const BString& path);
+
+	static int32 _ValidateThreadEntry(void* data);
+
+	POFile fPoFile;
+	Config fConfig;
+	PluralForms fPluralForms;
+
+	BString fCurrentPath;
+	bool fHasFile;
+	bool fDirty;
+	int32 fCurrentEntryIndex;
+	std::vector<int32> fVisibleEntries;
+
+	BFilePanel* fOpenPanel;
+	BFilePanel* fSavePanel;
+	BMessageRunner* fPulseRunner;
+
+	BMenuBar* fMenuBar;
+	BMenu* fRecentMenu;
+	BMenuItem* fFuzzyFilterItem;
+	BMenuItem* fUntranslatedFilterItem;
+	BMenuItem* fTranslatedFilterItem;
+	BMenuItem* fObsoleteFilterItem;
+	std::vector<BMenuItem*> fFileDependentItems;
+
+	EntryListView* fEntryList;
+
+	BTabView* fSourceTabView;
+	BTabView* fTranslationTabView;
+	std::vector<BTextView*> fSourceTextViews;
+	std::vector<BTextView*> fTranslationTextViews;
+
+	BTabView* fInfoTabView;
+	BTextView* fPreviousView;
+	BTextView* fContextView;
+	BTextView* fCommentView;
+	BTextView* fTranslatorCommentView;
+
+	BStringView* fLineNumberView;
+	BStatusBar* fProgressBar;
+	BStringView* fStatusView;
+
+	// current find/replace match, so "Replace" knows what to substitute
+	int32 fFindMatchEntry;
+	int32 fFindMatchTab;
+	int32 fFindMatchStart;
+	int32 fFindMatchLength;
+	bool fFindInSource;
+};
+
+#endif // POCOMPANION_MAINWINDOW_H

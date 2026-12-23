@@ -1,0 +1,65 @@
+#include "AboutWindow.h"
+#include "Constants.h"
+
+#include <Button.h>
+#include <Font.h>
+#include <LayoutBuilder.h>
+#include <StringView.h>
+#include <TextView.h>
+
+static const uint32 kMsgCloseAboutWindow = 'abCl';
+
+
+AboutWindow::AboutWindow()
+	:
+	BWindow(BRect(0, 0, 420, 320), "About POCompanion", B_MODAL_WINDOW,
+		B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS)
+{
+	BStringView* title = new BStringView("title", kAppName);
+	BFont titleFont(be_bold_font);
+	titleFont.SetSize(titleFont.Size() * 1.6f);
+	title->SetFont(&titleFont);
+
+	BStringView* subtitle = new BStringView("subtitle",
+		"A native C++ PO/POT editor for Haiku");
+
+	BTextView* body = new BTextView("body");
+	body->MakeEditable(false);
+	body->SetWordWrap(true);
+	body->SetText(
+		"Inspired by HaiPO, rewritten from scratch using Haiku's native "
+		"Interface Kit - no Python, no polib, no translate-toolkit.\n\n"
+		"Core editor: open/edit/save .po and .pot files, fuzzy and plural "
+		"handling, state filters, find/replace, PO metadata and header "
+		"editing, automatic backup and recovery, .mo compilation via "
+		"msgfmt.\n\n"
+		"Released under the MIT license.");
+
+	BButton* closeButton = new BButton("close", "Close", new BMessage(kMsgCloseAboutWindow));
+	closeButton->MakeDefault(true);
+
+	BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
+		.SetInsets(B_USE_WINDOW_SPACING)
+		.Add(title)
+		.Add(subtitle)
+		.AddGlue()
+		.Add(body)
+		.AddGlue()
+		.AddGroup(B_HORIZONTAL)
+			.AddGlue()
+			.Add(closeButton)
+		.End();
+
+	CenterOnScreen();
+}
+
+
+void
+AboutWindow::MessageReceived(BMessage* message)
+{
+	if (message->what == kMsgCloseAboutWindow) {
+		PostMessage(B_QUIT_REQUESTED);
+		return;
+	}
+	BWindow::MessageReceived(message);
+}

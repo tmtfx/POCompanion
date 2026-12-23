@@ -1,0 +1,1530 @@
+#include "MainWindow.h"
+#include "Constants.h"
+#include "DataFile.h"
+
+#include "AboutWindow.h"
+#include "POMetadataWindow.h"
+#include "HeaderWindow.h"
+#include "TranslatorCommentWindow.h"
+#include "POTChooserWindow.h"
+#include "UserProfileWindow.h"
+#include "SettingsWindow.h"
+#include "FindReplaceWindow.h"
+
+#include <Alert.h>
+#include <Application.h>
+#include <Catalog.h>
+#include <Entry.h>
+#include <File.h>
+#include <FindDirectory.h>
+#include <LayoutBuilder.h>
+#include <Node.h>
+#include <Path.h>
+#include <Roster.h>
+#include <ScrollView.h>
+#include <View.h>
+
+#include <kernel/OS.h>
+
+#include <cstdio>
+#include <cstdlib>
+
+
+// Keeps the source and translation BTabViews on the same tab index, since
+// a plural entry's msgid/msgid_plural pairs conceptually line up with its
+// msgstr[0]/msgstr[1..] slots.
+class SyncTabView : public BTabView {
+public:
+	SyncTabView(const char* name) : BTabView(name), fPartner(NULL), fSyncing(false) {}
+
+	void SetPartner(BTabView* partner) { fPartner = partner; }
+
+	virtual void Select(int32 tab)
+	{
+		BTabView::Select(tab);
+
+		if (fPartner == NULL || fSyncing)
+			return;
+
+		// Rebuilding tabs (RemoveTab() during _LoadEntryIntoEditors()) can
+		// drive BTabView::Select() with -1 ("nothing selected") while tabs
+		// are torn down; BTabView silently ignores that instead of actually
+		// storing it, so a Selection()-based equality guard alone never
+		// converges and the two partnered views ping-pong forever. Only
+		// propagate real, in-range tab indices, and guard re-entrancy
+		// explicitly rather than relying on that equality check.
+		if (tab < 0 || tab >= fPartner->CountTabs() || fPartner->Selection() == tab)
+			return;
+
+		fSyncing = true;
+		fPartner->Select(tab);
+		fSyncing = false;
+	}
+
+private:
+	BTabView* fPartner;
+	bool fSyncing;
+};
+
+
+// Notifies the window on every keystroke so unsaved changes can be tracked
+// and periodically flushed to the .temp backup file.
+class EditableTextView : public BTextView {
+public:
+	EditableTextView(const char* name, BMessenger target)
+		: BTextView(name), fTarget(target), fSuppressNotify(false) {}
+
+	// BTextView::SetText() is itself implemented in terms of InsertText(),
+	// so loading an entry's existing translation must not be mistaken for a
+	// user edit - otherwise every open would immediately mark the file dirty.
+	void SetTextSilently(const char* text)
+	{
+		fSuppressNotify = true;
+		SetText(text);
+		fSuppressNotify = false;
+	}
+
+	virtual void InsertText(const char* text, int32 length, int32 offset,
+		const text_run_array* runs)
+	{
+		BTextView::InsertText(text, length, offset, runs);
+		if (!fSuppressNotify)
+			fTarget.SendMessage(kMsgTranslationChanged);
+	}
+
+	virtual void DeleteText(int32 start, int32 finish)
+	{
+		BTextView::DeleteText(start, finish);
+		if (!fSuppressNotify)
+			fTarget.SendMessage(kMsgTranslationChanged);
+	}
+
+private:
+	BMessenger fTarget;
+	bool fSuppressNotify;
+};
+
+
+static BString
+ComputeBackupPath(const BString& path)
+{
+	int32 slash = path.FindLast('/');
+	int32 dot = path.FindLast('.');
+	BString result;
+	if (dot > slash) {
+		result.SetTo(path.String(), dot);
+		result << ".temp" << (path.String() + dot);
+	} else {
+		result = path;
+		result << ".temp";
+	}
+	return result;
+}
+
+
+struct ValidateTask {
+	BMessenger target;
+	BString path;
+	bool compileMo;
+	BString moPath;
+};
+
+
+MainWindow::MainWindow()
+	:
+	BWindow(BRect(80, 60, 1100, 760), kAppName, B_TITLED_WINDOW,
+		B_ASYNCHRONOUS_CONTROLS | B_QUIT_ON_WINDOW_CLOSE),
+	fHasFile(false),
+	fDirty(false),
+	fCurrentEntryIndex(-1),
+	fOpenPanel(NULL),
+	fSavePanel(NULL),
+	fPulseRunner(NULL),
+	fFindMatchEntry(-1),
+	fFindMatchTab(-1),
+	fFindMatchStart(-1),
+	fFindMatchLength(0),
+	fFindInSource(false)
+{
+	fConfig.Load();
+
+	BString pluralPath = FindAppDataFile("plural_forms.txt");
+	if (!pluralPath.IsEmpty())
+		fPluralForms.LoadFromFile(pluralPath.String());
+
+	SetSizeLimits(640, 100000, 420, 100000);
+
+	_BuildMenuBar();
+	_BuildLayout();
+	_UpdateWindowEnabled(false);
+	_UpdateMenuChecks();
+
+	fPulseRunner = new BMessageRunner(BMessenger(this), new BMessage('ptck'), 1000000);
+}
+
+
+MainWindow::~MainWindow()
+{
+	delete fOpenPanel;
+	delete fSavePanel;
+	delete fPulseRunner;
+}
+
+
+void
+MainWindow::_BuildMenuBar()
+{
+	fMenuBar = new BMenuBar("menu");
+
+	BMenu* fileMenu = new BMenu("File");
+	fileMenu->AddItem(new BMenuItem("Open" B_UTF8_ELLIPSIS, new BMessage(kMsgOpen), 'O',
+		B_COMMAND_KEY));
+	fRecentMenu = new BMenu("Open Recent");
+	fileMenu->AddItem(fRecentMenu);
+	fileMenu->AddSeparatorItem();
+	BMenuItem* saveItem = new BMenuItem("Save", new BMessage(kMsgSave), 'S', B_COMMAND_KEY);
+	fileMenu->AddItem(saveItem);
+	fFileDependentItems.push_back(saveItem);
+	BMenuItem* saveAsItem = new BMenuItem("Save As" B_UTF8_ELLIPSIS, new BMessage(kMsgSaveAs), 'S',
+		B_COMMAND_KEY | B_SHIFT_KEY);
+	fileMenu->AddItem(saveAsItem);
+	fFileDependentItems.push_back(saveAsItem);
+	BMenuItem* closeItem = new BMenuItem("Close", new BMessage(kMsgClose), 'W', B_COMMAND_KEY);
+	fileMenu->AddItem(closeItem);
+	fFileDependentItems.push_back(closeItem);
+	fileMenu->AddSeparatorItem();
+	fileMenu->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q', B_COMMAND_KEY));
+	fMenuBar->AddItem(fileMenu);
+
+	// Every shortcut below explicitly carries B_COMMAND_KEY. BMenuItem's
+	// default modifier is 0 (no modifier at all), which would register the
+	// bare key - that steals ordinary typing (e.g. the letter "b", Enter,
+	// or the arrow keys) away from whatever BTextView currently has focus,
+	// anywhere in the window. This bit the translation workflow badly, since
+	// typing a translation routinely includes exactly those keys.
+	BMenu* translationMenu = new BMenu("Translation");
+	BMenuItem* copyItem = new BMenuItem("Copy from source", new BMessage(kMsgCopyFromSource), 'C',
+		B_COMMAND_KEY | B_SHIFT_KEY);
+	translationMenu->AddItem(copyItem);
+	fFileDependentItems.push_back(copyItem);
+	BMenuItem* commentItem = new BMenuItem("Edit translator comment" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgEditTranslatorComment));
+	translationMenu->AddItem(commentItem);
+	fFileDependentItems.push_back(commentItem);
+	BMenuItem* doneItem = new BMenuItem("Done, go to next needing work", new BMessage(kMsgDoneAndNext),
+		B_ENTER, B_COMMAND_KEY);
+	translationMenu->AddItem(doneItem);
+	fFileDependentItems.push_back(doneItem);
+	BMenuItem* fuzzyItem = new BMenuItem("Mark/unmark fuzzy", new BMessage(kMsgToggleFuzzy), 'B',
+		B_COMMAND_KEY);
+	translationMenu->AddItem(fuzzyItem);
+	fFileDependentItems.push_back(fuzzyItem);
+	BMenuItem* prevItem = new BMenuItem("Previous entry", new BMessage(kMsgPreviousEntry),
+		B_UP_ARROW, B_COMMAND_KEY);
+	translationMenu->AddItem(prevItem);
+	fFileDependentItems.push_back(prevItem);
+	BMenuItem* nextItem = new BMenuItem("Next entry", new BMessage(kMsgNextEntry), B_DOWN_ARROW,
+		B_COMMAND_KEY);
+	translationMenu->AddItem(nextItem);
+	fFileDependentItems.push_back(nextItem);
+	translationMenu->AddSeparatorItem();
+	BMenuItem* propsItem = new BMenuItem("PO properties" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgPoProperties));
+	translationMenu->AddItem(propsItem);
+	fFileDependentItems.push_back(propsItem);
+	BMenuItem* headerItem = new BMenuItem("PO header" B_UTF8_ELLIPSIS, new BMessage(kMsgPoHeader));
+	translationMenu->AddItem(headerItem);
+	fFileDependentItems.push_back(headerItem);
+	translationMenu->AddSeparatorItem();
+	BMenuItem* compileItem = new BMenuItem("Compile .mo file", new BMessage(kMsgCompileMo));
+	translationMenu->AddItem(compileItem);
+	fFileDependentItems.push_back(compileItem);
+	translationMenu->AddSeparatorItem();
+	BMenuItem* findSrcItem = new BMenuItem("Find in source" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgFindSource), 'F', B_COMMAND_KEY);
+	translationMenu->AddItem(findSrcItem);
+	fFileDependentItems.push_back(findSrcItem);
+	BMenuItem* findRepItem = new BMenuItem("Find/Replace in translation" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgFindReplaceTranslation), 'F', B_COMMAND_KEY | B_SHIFT_KEY);
+	translationMenu->AddItem(findRepItem);
+	fFileDependentItems.push_back(findRepItem);
+	fMenuBar->AddItem(translationMenu);
+
+	BMenu* viewMenu = new BMenu("View");
+	fFuzzyFilterItem = new BMenuItem("Fuzzy", new BMessage(kMsgToggleFuzzyFilter));
+	viewMenu->AddItem(fFuzzyFilterItem);
+	fUntranslatedFilterItem = new BMenuItem("Untranslated", new BMessage(kMsgToggleUntranslatedFilter));
+	viewMenu->AddItem(fUntranslatedFilterItem);
+	fTranslatedFilterItem = new BMenuItem("Translated", new BMessage(kMsgToggleTranslatedFilter));
+	viewMenu->AddItem(fTranslatedFilterItem);
+	fObsoleteFilterItem = new BMenuItem("Obsolete", new BMessage(kMsgToggleObsoleteFilter));
+	viewMenu->AddItem(fObsoleteFilterItem);
+	fMenuBar->AddItem(viewMenu);
+
+	BMenu* settingsMenu = new BMenu("Settings");
+	settingsMenu->AddItem(new BMenuItem("General" B_UTF8_ELLIPSIS, new BMessage(kMsgGeneralSettings)));
+	settingsMenu->AddItem(new BMenuItem("Translator profile" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgUserSettings)));
+	fMenuBar->AddItem(settingsMenu);
+
+	BMenu* aboutMenu = new BMenu("About");
+	aboutMenu->AddItem(new BMenuItem("Help", new BMessage(kMsgHelp)));
+	aboutMenu->AddSeparatorItem();
+	aboutMenu->AddItem(new BMenuItem("About POCompanion" B_UTF8_ELLIPSIS, new BMessage(kMsgAbout)));
+	fMenuBar->AddItem(aboutMenu);
+
+	_PopulateRecentMenu();
+}
+
+
+void
+MainWindow::_BuildLayout()
+{
+	fEntryList = new EntryListView("entrylist");
+	fEntryList->SetSelectionMessage(new BMessage(kMsgEntrySelected));
+	BScrollView* entryScroll = new BScrollView("entryscroll", fEntryList, 0, false, true);
+
+	SyncTabView* sourceTabs = new SyncTabView("sourcetabs");
+	SyncTabView* translationTabs = new SyncTabView("translationtabs");
+	sourceTabs->SetPartner(translationTabs);
+	translationTabs->SetPartner(sourceTabs);
+	fSourceTabView = sourceTabs;
+	fTranslationTabView = translationTabs;
+
+	fInfoTabView = new BTabView("infotabs");
+	fPreviousView = new BTextView("previous");
+	fPreviousView->MakeEditable(false);
+	fPreviousView->SetWordWrap(true);
+	fContextView = new BTextView("context");
+	fContextView->MakeEditable(false);
+	fContextView->SetWordWrap(true);
+	fCommentView = new BTextView("comment");
+	fCommentView->MakeEditable(false);
+	fCommentView->SetWordWrap(true);
+	fTranslatorCommentView = new BTextView("tcomment");
+	fTranslatorCommentView->MakeEditable(false);
+	fTranslatorCommentView->SetWordWrap(true);
+
+	fInfoTabView->AddTab(new BScrollView("previousscroll", fPreviousView, 0, false, true));
+	fInfoTabView->TabAt(0)->SetLabel("Previous source");
+	fInfoTabView->AddTab(new BScrollView("contextscroll", fContextView, 0, false, true));
+	fInfoTabView->TabAt(1)->SetLabel("Context");
+	fInfoTabView->AddTab(new BScrollView("commentscroll", fCommentView, 0, false, true));
+	fInfoTabView->TabAt(2)->SetLabel("Comment");
+	fInfoTabView->AddTab(new BScrollView("tcommentscroll", fTranslatorCommentView, 0, false, true));
+	fInfoTabView->TabAt(3)->SetLabel("Translator comment");
+
+	fLineNumberView = new BStringView("lineno", "");
+	fProgressBar = new BStatusBar("progress", "Translated: ");
+	fStatusView = new BStringView("status", "");
+
+	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
+		.Add(fMenuBar)
+		.AddSplit(B_HORIZONTAL, 0.0f)
+			.Add(entryScroll, 1)
+			.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 2)
+				.AddSplit(B_HORIZONTAL, 0.0f)
+					.Add(sourceTabs, 1)
+					.Add(translationTabs, 1)
+				.End()
+				.AddGroup(B_HORIZONTAL)
+					.Add(fInfoTabView, 1)
+					.Add(fLineNumberView)
+				.End()
+			.End()
+		.End()
+		.AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
+			.Add(fProgressBar, 1)
+			.Add(fStatusView)
+			.SetInsets(B_USE_WINDOW_SPACING, B_USE_SMALL_SPACING, B_USE_WINDOW_SPACING,
+				B_USE_SMALL_SPACING)
+		.End();
+}
+
+
+void
+MainWindow::_PopulateRecentMenu()
+{
+	fRecentMenu->RemoveItems(0, fRecentMenu->CountItems(), true);
+
+	BMessage recent;
+	be_roster->GetRecentDocuments(&recent, 20, NULL, kAppSignature);
+
+	entry_ref ref;
+	int32 i = 0;
+	bool any = false;
+	while (recent.FindRef("refs", i, &ref) == B_OK) {
+		BPath path(&ref);
+		BMessage* msg = new BMessage(kMsgOpenRecent);
+		msg->AddRef("refs", &ref);
+		fRecentMenu->AddItem(new BMenuItem(path.Path(), msg));
+		any = true;
+		i++;
+	}
+	fRecentMenu->SetEnabled(any);
+}
+
+
+void
+MainWindow::_UpdateWindowEnabled(bool hasFile)
+{
+	for (size_t i = 0; i < fFileDependentItems.size(); i++)
+		fFileDependentItems[i]->SetEnabled(hasFile);
+}
+
+
+void
+MainWindow::_UpdateMenuChecks()
+{
+	fFuzzyFilterItem->SetMarked(fConfig.ShowFuzzy());
+	fUntranslatedFilterItem->SetMarked(fConfig.ShowUntranslated());
+	fTranslatedFilterItem->SetMarked(fConfig.ShowTranslated());
+	fObsoleteFilterItem->SetMarked(fConfig.ShowObsolete());
+}
+
+
+void
+MainWindow::_UpdateTitle()
+{
+	if (!fHasFile) {
+		SetTitle(kAppName);
+		return;
+	}
+	BString title(fCurrentPath);
+	int32 slash = title.FindLast('/');
+	if (slash >= 0)
+		title.Remove(0, slash + 1);
+	if (fDirty)
+		title << " *";
+	title << " - " << kAppName;
+	SetTitle(title.String());
+}
+
+
+void
+MainWindow::_UpdateStatusBar()
+{
+	if (!fHasFile) {
+		fProgressBar->Reset("Translated: ");
+		fStatusView->SetText("");
+		return;
+	}
+	float percent = fPoFile.PercentTranslated();
+	fProgressBar->Reset("Translated: ");
+	fProgressBar->Update(percent);
+
+	BString status;
+	status << fPoFile.CountByState(kStateTranslated) << " translated, "
+		<< fPoFile.CountByState(kStateFuzzy) << " fuzzy, "
+		<< fPoFile.CountByState(kStateUntranslated) << " untranslated, "
+		<< fPoFile.CountByState(kStateObsolete) << " obsolete";
+	fStatusView->SetText(status.String());
+}
+
+
+void
+MainWindow::MessageReceived(BMessage* message)
+{
+	if (message->WasDropped() && message->HasRef("refs")) {
+		entry_ref ref;
+		if (message->FindRef("refs", &ref) == B_OK) {
+			BPath path(&ref);
+			_DoOpen(path.Path());
+		}
+		return;
+	}
+
+	switch (message->what) {
+		case kMsgOpen:
+			_OpenPanel();
+			break;
+
+		case kMsgOpenRecent:
+		case B_REFS_RECEIVED:
+		{
+			// BWindow (unlike BApplication) has no virtual RefsReceived()
+			// hook, so the BFilePanel's B_REFS_RECEIVED reply lands here
+			// like any other message.
+			entry_ref ref;
+			if (message->FindRef("refs", &ref) == B_OK) {
+				BPath path(&ref);
+				_DoOpen(path.Path());
+			}
+			break;
+		}
+
+		case kMsgSave:
+			_Save(false);
+			break;
+
+		case kMsgSaveAs:
+			_SavePanel();
+			break;
+
+		case kMsgSaveAsResult:
+		{
+			entry_ref dirRef;
+			BString name;
+			if (message->FindRef("directory", &dirRef) == B_OK
+					&& message->FindString("name", &name) == B_OK) {
+				BPath dirPath(&dirRef);
+				BString fullPath(dirPath.Path());
+				fullPath << "/" << name;
+				_Save(true, fullPath.String());
+			}
+			break;
+		}
+
+		case kMsgClose:
+			_Close();
+			break;
+
+		case kMsgCopyFromSource:
+			_CopyFromSource();
+			break;
+
+		case kMsgEditTranslatorComment:
+			_ShowTranslatorComment();
+			break;
+
+		case kMsgDoneAndNext:
+			_GoToNextNeedingWork();
+			break;
+
+		case kMsgToggleFuzzy:
+			_ToggleFuzzy();
+			break;
+
+		case kMsgPreviousEntry:
+			_GoToEntry(-1);
+			break;
+
+		case kMsgNextEntry:
+			_GoToEntry(1);
+			break;
+
+		case kMsgPoProperties:
+			_ShowPoProperties();
+			break;
+
+		case kMsgPoHeader:
+			_ShowPoHeader();
+			break;
+
+		case kMsgCompileMo:
+			_CompileMo();
+			break;
+
+		case kMsgFindSource:
+			_ShowFindSource();
+			break;
+
+		case kMsgFindReplaceTranslation:
+			_ShowFindReplaceTranslation();
+			break;
+
+		case kMsgToggleFuzzyFilter:
+			fConfig.SetShowFuzzy(!fConfig.ShowFuzzy());
+			fConfig.Save();
+			_UpdateMenuChecks();
+			_ReloadEntryList();
+			break;
+
+		case kMsgToggleUntranslatedFilter:
+			fConfig.SetShowUntranslated(!fConfig.ShowUntranslated());
+			fConfig.Save();
+			_UpdateMenuChecks();
+			_ReloadEntryList();
+			break;
+
+		case kMsgToggleTranslatedFilter:
+			fConfig.SetShowTranslated(!fConfig.ShowTranslated());
+			fConfig.Save();
+			_UpdateMenuChecks();
+			_ReloadEntryList();
+			break;
+
+		case kMsgToggleObsoleteFilter:
+			fConfig.SetShowObsolete(!fConfig.ShowObsolete());
+			fConfig.Save();
+			_UpdateMenuChecks();
+			_ReloadEntryList();
+			break;
+
+		case kMsgGeneralSettings:
+			(new SettingsWindow(fConfig, BMessenger(this)))->Show();
+			break;
+
+		case kMsgSaveGeneralSettings:
+		{
+			bool value;
+			if (message->FindBool("mimecheck", &value) == B_OK)
+				fConfig.SetMimeCheckEnabled(value);
+			if (message->FindBool("checklang", &value) == B_OK)
+				fConfig.SetCheckLangEnabled(value);
+			if (message->FindBool("compilemo", &value) == B_OK)
+				fConfig.SetCompileMoOnSave(value);
+			fConfig.Save();
+			break;
+		}
+
+		case kMsgUserSettings:
+			(new UserProfileWindow(fConfig, BMessenger(this)))->Show();
+			break;
+
+		case kMsgSaveProfile:
+		{
+			BString value;
+			if (message->FindString("name", &value) == B_OK)
+				fConfig.SetTranslatorName(value);
+			if (message->FindString("mail", &value) == B_OK)
+				fConfig.SetTranslatorMail(value);
+			if (message->FindString("team", &value) == B_OK)
+				fConfig.SetTranslatorTeam(value);
+			if (message->FindString("ltmail", &value) == B_OK)
+				fConfig.SetTranslatorTeamMail(value);
+			if (message->FindString("langs", &value) == B_OK)
+				fConfig.SetAcceptedLanguages(value);
+			fConfig.Save();
+			break;
+		}
+
+		case kMsgHelp:
+		{
+			BString helpPath = FindAppDataFile("help/index.html");
+			if (!helpPath.IsEmpty()) {
+				BEntry entry(helpPath.String());
+				entry_ref ref;
+				if (entry.GetRef(&ref) == B_OK)
+					be_roster->Launch(&ref);
+			}
+			break;
+		}
+
+		case kMsgAbout:
+			(new AboutWindow())->Show();
+			break;
+
+		case kMsgSaveMetadata:
+		{
+			type_code type;
+			int32 count = 0;
+			message->GetInfo("key", &type, &count);
+			for (int32 i = 0; i < count; i++) {
+				BString key, value;
+				if (message->FindString("key", i, &key) == B_OK
+						&& message->FindString("value", i, &value) == B_OK) {
+					fPoFile.SetMetadataValue(key.String(), value.String());
+				}
+			}
+			fDirty = true;
+			_UpdateTitle();
+			break;
+		}
+
+		case kMsgSaveHeader:
+		{
+			BString text;
+			if (message->FindString("text", &text) == B_OK) {
+				fPoFile.SetHeaderComment(text);
+				fDirty = true;
+				_UpdateTitle();
+			}
+			break;
+		}
+
+		case kMsgSaveTranslatorComment:
+		{
+			BString text;
+			int32 entryIndex;
+			if (message->FindString("text", &text) == B_OK
+					&& message->FindInt32("entryIndex", &entryIndex) == B_OK
+					&& entryIndex >= 0 && (size_t)entryIndex < fPoFile.Entries().size()) {
+				fPoFile.Entries()[entryIndex].tcomment = text;
+				fDirty = true;
+				if (entryIndex == fCurrentEntryIndex)
+					fTranslatorCommentView->SetText(text.String());
+				_UpdateTitle();
+			}
+			break;
+		}
+
+		case kMsgPotBuild:
+		{
+			BString potPath, language, pluralHeader, charset;
+			int32 nplurals = 2;
+			message->FindString("potPath", &potPath);
+			message->FindString("language", &language);
+			message->FindString("pluralHeader", &pluralHeader);
+			message->FindInt32("nplurals", &nplurals);
+			message->FindString("charset", &charset);
+
+			POFile newFile;
+			BString err;
+			if (newFile.Load(potPath.String(), err) != B_OK) {
+				(new BAlert("Error", err.String(), "OK"))->Go();
+				break;
+			}
+			newFile.ResetTranslationsForLanguage(language, nplurals, pluralHeader, charset);
+
+			BString suggestedName(potPath);
+			int32 dot = suggestedName.FindLast('.');
+			if (dot >= 0)
+				suggestedName.Truncate(dot);
+			suggestedName << "." << language << ".po";
+
+			BString saveErr;
+			if (newFile.Save(suggestedName.String(), saveErr) == B_OK) {
+				fPoFile = newFile;
+				fCurrentPath = suggestedName;
+				fHasFile = true;
+				fCurrentEntryIndex = -1;
+				fDirty = false;
+				_EnsureTranslatorProfile();
+				_ReloadEntryList();
+				_UpdateTitle();
+				_UpdateWindowEnabled(true);
+				_UpdateStatusBar();
+			} else {
+				(new BAlert("Error", saveErr.String(), "OK"))->Go();
+			}
+			break;
+		}
+
+		case kMsgEntrySelected:
+		{
+			int32 row = fEntryList->CurrentSelection();
+			if (row >= 0) {
+				EntryItem* item = static_cast<EntryItem*>(fEntryList->ItemAt(row));
+				if (item != NULL)
+					_SelectEntryByIndex(item->EntryIndex());
+			}
+			break;
+		}
+
+		case kMsgTranslationChanged:
+			fDirty = true;
+			break;
+
+		case 'ptck':
+			if (fHasFile) {
+				_PullCurrentEditorTextIntoModel();
+				if (fDirty) {
+					_WriteBackup();
+					_UpdateTitle();
+					_UpdateStatusBar();
+				}
+			}
+			break;
+
+		case kMsgValidationResult:
+		{
+			bool ok = false;
+			BString report;
+			message->FindBool("ok", &ok);
+			message->FindString("report", &report);
+			if (!ok && !report.IsEmpty())
+				(new BAlert("msgfmt", report.String(), "OK"))->Go();
+			break;
+		}
+
+		case kMsgMoCompiled:
+		{
+			bool ok = false;
+			BString report;
+			message->FindBool("ok", &ok);
+			message->FindString("report", &report);
+			BString text = ok ? "Compiled .mo successfully." : report;
+			(new BAlert(".mo", text.String(), "OK"))->Go();
+			break;
+		}
+
+		case kMsgFindNext:
+			_HandleFindNext(message);
+			break;
+
+		case kMsgReplace:
+			_HandleReplace(message);
+			break;
+
+		default:
+			BWindow::MessageReceived(message);
+			break;
+	}
+}
+
+
+bool
+MainWindow::QuitRequested()
+{
+	if (fHasFile && fDirty) {
+		_PullCurrentEditorTextIntoModel();
+		BAlert* alert = new BAlert("Unsaved changes",
+			"There are unsaved changes. Save them before quitting?",
+			"Cancel", "Quit without saving", "Save and quit");
+		alert->SetShortcut(0, B_ESCAPE);
+		int32 choice = alert->Go();
+		if (choice == 0)
+			return false;
+		if (choice == 2) {
+			if (!_Save(false))
+				return false;
+		} else {
+			_RemoveBackup(_BackupPath());
+		}
+	}
+	be_app->PostMessage(B_QUIT_REQUESTED);
+	return true;
+}
+
+
+void
+MainWindow::_OpenPanel()
+{
+	if (fOpenPanel == NULL) {
+		BMessenger target(this);
+		fOpenPanel = new BFilePanel(B_OPEN_PANEL, &target, NULL, B_FILE_NODE, false);
+	}
+	fOpenPanel->Show();
+}
+
+
+void
+MainWindow::_SavePanel()
+{
+	if (fSavePanel == NULL) {
+		BMessenger target(this);
+		fSavePanel = new BFilePanel(B_SAVE_PANEL, &target, NULL, B_FILE_NODE, false);
+		fSavePanel->SetMessage(new BMessage(kMsgSaveAsResult));
+	}
+	if (!fCurrentPath.IsEmpty()) {
+		int32 slash = fCurrentPath.FindLast('/');
+		BString name = slash >= 0 ? BString(fCurrentPath.String() + slash + 1) : fCurrentPath;
+		fSavePanel->SetSaveText(name.String());
+	}
+	fSavePanel->Show();
+}
+
+
+void
+MainWindow::OpenFile(const char* path)
+{
+	_DoOpen(path);
+}
+
+
+void
+MainWindow::_DoOpen(const char* path)
+{
+	BString backupPath = ComputeBackupPath(BString(path));
+	BEntry backupEntry(backupPath.String());
+	BString loadPath = path;
+
+	if (backupEntry.Exists()) {
+		time_t origTime = 0, backupTime = 0;
+		BNode origNode(path);
+		origNode.GetModificationTime(&origTime);
+		BNode backupNode(backupPath.String());
+		backupNode.GetModificationTime(&backupTime);
+
+		if (backupTime > origTime) {
+			BAlert* alert = new BAlert("Backup found",
+				"A newer unsaved backup of this file exists (likely from a crash or an "
+				"unclean exit). Do you want to resume from it?",
+				"Open original", "Resume backup");
+			int32 choice = alert->Go();
+			if (choice == 1)
+				loadPath = backupPath;
+			else
+				backupEntry.Remove();
+		}
+	}
+
+	POFile newFile;
+	BString err;
+	if (newFile.Load(loadPath.String(), err) != B_OK) {
+		BString msg("Could not open file:\n");
+		msg << err;
+		(new BAlert("Error", msg.String(), "OK"))->Go();
+		return;
+	}
+
+	if (newFile.IsPot()) {
+		(new POTChooserWindow(path, fPluralForms, BMessenger(this)))->Show();
+		return;
+	}
+
+	fPoFile = newFile;
+	fCurrentPath = path;
+	fHasFile = true;
+	fCurrentEntryIndex = -1;
+	fDirty = (loadPath != BString(path));
+
+	entry_ref ref;
+	if (get_ref_for_path(path, &ref) == B_OK)
+		be_roster->AddToRecentDocuments(&ref, kAppSignature);
+	_PopulateRecentMenu();
+
+	_EnsureTranslatorProfile();
+	_ReloadEntryList();
+	_UpdateTitle();
+	_UpdateWindowEnabled(true);
+	_UpdateStatusBar();
+
+	ValidateTask* task = new ValidateTask();
+	task->target = BMessenger(this);
+	task->path = loadPath;
+	task->compileMo = false;
+	thread_id t = spawn_thread(_ValidateThreadEntry, "pocompanion-validate", B_LOW_PRIORITY, task);
+	if (t >= 0)
+		resume_thread(t);
+	else
+		delete task;
+}
+
+
+int32
+MainWindow::_ValidateThreadEntry(void* data)
+{
+	ValidateTask* task = (ValidateTask*)data;
+
+	BString report;
+	bool ok = POFile::ValidateFile(task->path.String(), report);
+
+	BMessage msg(kMsgValidationResult);
+	msg.AddBool("ok", ok);
+	msg.AddString("report", report);
+	task->target.SendMessage(&msg);
+
+	if (task->compileMo) {
+		BString moReport;
+		bool moOk = POFile::CompileMo(task->path.String(), task->moPath.String(), moReport);
+		BMessage moMsg(kMsgMoCompiled);
+		moMsg.AddBool("ok", moOk);
+		moMsg.AddString("report", moReport);
+		task->target.SendMessage(&moMsg);
+	}
+
+	delete task;
+	return 0;
+}
+
+
+bool
+MainWindow::_Save(bool saveAs, const char* newPath)
+{
+	_PullCurrentEditorTextIntoModel();
+
+	BString targetPath = (saveAs && newPath != NULL) ? BString(newPath) : fCurrentPath;
+	if (targetPath.IsEmpty())
+		return false;
+
+	BString lastTranslator(fConfig.TranslatorName());
+	if (!fConfig.TranslatorMail().IsEmpty())
+		lastTranslator << " <" << fConfig.TranslatorMail() << ">";
+	if (!lastTranslator.IsEmpty())
+		fPoFile.SetMetadataValue("Last-Translator", lastTranslator.String());
+
+	if (!fConfig.TranslatorTeam().IsEmpty()) {
+		BString team(fConfig.TranslatorTeam());
+		if (!fConfig.TranslatorTeamMail().IsEmpty())
+			team << " <" << fConfig.TranslatorTeamMail() << ">";
+		fPoFile.SetMetadataValue("Language-Team", team.String());
+	}
+	fPoFile.SetMetadataValue("PO-Revision-Date", POFile::CurrentPoTimestamp().String());
+	fPoFile.SetMetadataValue("X-Generator", kAppName);
+
+	BString err;
+	status_t result = fPoFile.Save(targetPath.String(), err);
+	if (result != B_OK) {
+		BString msg("Save failed:\n");
+		msg << err;
+		(new BAlert("Error", msg.String(), "OK"))->Go();
+		return false;
+	}
+
+	BString oldBackup = _BackupPath();
+	fCurrentPath = targetPath;
+	fDirty = false;
+	_RemoveBackup(oldBackup);
+	_RemoveBackup(_BackupPath());
+
+	_UpdateTitle();
+
+	entry_ref ref;
+	if (get_ref_for_path(targetPath.String(), &ref) == B_OK)
+		be_roster->AddToRecentDocuments(&ref, kAppSignature);
+	_PopulateRecentMenu();
+
+	ValidateTask* task = new ValidateTask();
+	task->target = BMessenger(this);
+	task->path = targetPath;
+	task->compileMo = fConfig.CompileMoOnSave();
+	if (task->compileMo) {
+		BString moPath(targetPath);
+		int32 dot = moPath.FindLast('.');
+		if (dot >= 0)
+			moPath.Truncate(dot);
+		moPath << ".mo";
+		task->moPath = moPath;
+	}
+	thread_id t = spawn_thread(_ValidateThreadEntry, "pocompanion-validate", B_LOW_PRIORITY, task);
+	if (t >= 0)
+		resume_thread(t);
+	else
+		delete task;
+
+	return true;
+}
+
+
+void
+MainWindow::_Close()
+{
+	if (!fHasFile)
+		return;
+
+	if (fDirty) {
+		_PullCurrentEditorTextIntoModel();
+		BAlert* alert = new BAlert("Unsaved changes",
+			"Save changes before closing this file?",
+			"Cancel", "Discard", "Save");
+		alert->SetShortcut(0, B_ESCAPE);
+		int32 choice = alert->Go();
+		if (choice == 0)
+			return;
+		if (choice == 2)
+			_Save(false);
+		else
+			_RemoveBackup(_BackupPath());
+	}
+
+	fHasFile = false;
+	fCurrentPath = "";
+	fCurrentEntryIndex = -1;
+	fDirty = false;
+	fPoFile = POFile();
+	fEntryList->MakeEmpty();
+	fVisibleEntries.clear();
+	_ClearEditors();
+	_UpdateTitle();
+	_UpdateWindowEnabled(false);
+	_UpdateStatusBar();
+}
+
+
+BString
+MainWindow::_BackupPath() const
+{
+	return ComputeBackupPath(fCurrentPath);
+}
+
+
+void
+MainWindow::_WriteBackup()
+{
+	BFile file(_BackupPath().String(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	if (file.InitCheck() == B_OK) {
+		BString data = fPoFile.Serialize();
+		file.Write(data.String(), data.Length());
+	}
+}
+
+
+void
+MainWindow::_RemoveBackup(const BString& path)
+{
+	BEntry entry(path.String());
+	if (entry.Exists())
+		entry.Remove();
+}
+
+
+void
+MainWindow::_EnsureTranslatorProfile()
+{
+	if (!fConfig.HasTranslatorProfile())
+		(new UserProfileWindow(fConfig, BMessenger(this)))->Show();
+}
+
+
+bool
+MainWindow::_PassesFilter(const POEntry& entry) const
+{
+	switch (entry.State()) {
+		case kStateFuzzy:
+			return fConfig.ShowFuzzy();
+		case kStateUntranslated:
+			return fConfig.ShowUntranslated();
+		case kStateTranslated:
+			return fConfig.ShowTranslated();
+		case kStateObsolete:
+			return fConfig.ShowObsolete();
+	}
+	return true;
+}
+
+
+void
+MainWindow::_ReloadEntryList()
+{
+	int32 previousEntryIndex = fCurrentEntryIndex;
+
+	fEntryList->MakeEmpty();
+	fVisibleEntries.clear();
+
+	std::vector<POEntry>& entries = fPoFile.Entries();
+	for (size_t i = 0; i < entries.size(); i++) {
+		if (!_PassesFilter(entries[i]))
+			continue;
+		fVisibleEntries.push_back((int32)i);
+
+		BString label = entries[i].msgid;
+		if (label.IsEmpty())
+			label = "(empty)";
+		fEntryList->AddItem(new EntryItem(label.String(), (int32)i, entries[i].State(),
+			entries[i].HasPlural()));
+	}
+
+	_UpdateStatusBar();
+
+	if (fEntryList->CountItems() == 0) {
+		fCurrentEntryIndex = -1;
+		_ClearEditors();
+		return;
+	}
+
+	int32 row = _RowForEntryIndex(previousEntryIndex);
+	if (row < 0)
+		row = 0;
+	fCurrentEntryIndex = -1;
+	fEntryList->Select(row);
+	fEntryList->ScrollToSelection();
+}
+
+
+int32
+MainWindow::_RowForEntryIndex(int32 entryIndex) const
+{
+	for (size_t i = 0; i < fVisibleEntries.size(); i++) {
+		if (fVisibleEntries[i] == entryIndex)
+			return (int32)i;
+	}
+	return -1;
+}
+
+
+void
+MainWindow::_SelectEntryByIndex(int32 entryIndex)
+{
+	if (fCurrentEntryIndex == entryIndex)
+		return;
+
+	_PullCurrentEditorTextIntoModel();
+	fCurrentEntryIndex = entryIndex;
+	_LoadEntryIntoEditors(entryIndex);
+}
+
+
+void
+MainWindow::_AddReadOnlyTab(BTabView* tabView, std::vector<BTextView*>& list, const char* label,
+	const BString& text)
+{
+	BTextView* textView = new BTextView(label);
+	textView->SetText(text.String());
+	textView->MakeEditable(false);
+	textView->SetWordWrap(true);
+	BScrollView* scroll = new BScrollView(label, textView, 0, false, true);
+	BTab* tab = new BTab();
+	tabView->AddTab(scroll, tab);
+	tab->SetLabel(label);
+	list.push_back(textView);
+}
+
+
+void
+MainWindow::_AddEditableTab(BTabView* tabView, std::vector<BTextView*>& list, const char* label,
+	const BString& text)
+{
+	EditableTextView* textView = new EditableTextView(label, BMessenger(this));
+	textView->SetTextSilently(text.String());
+	textView->SetWordWrap(true);
+	BScrollView* scroll = new BScrollView(label, textView, 0, false, true);
+	BTab* tab = new BTab();
+	tabView->AddTab(scroll, tab);
+	tab->SetLabel(label);
+	list.push_back(textView);
+}
+
+
+void
+MainWindow::_ClearEditors()
+{
+	while (fSourceTabView->CountTabs() > 0)
+		delete fSourceTabView->RemoveTab(0);
+	fSourceTextViews.clear();
+	while (fTranslationTabView->CountTabs() > 0)
+		delete fTranslationTabView->RemoveTab(0);
+	fTranslationTextViews.clear();
+
+	fPreviousView->SetText("");
+	fContextView->SetText("");
+	fCommentView->SetText("");
+	fTranslatorCommentView->SetText("");
+	fLineNumberView->SetText("");
+}
+
+
+void
+MainWindow::_LoadEntryIntoEditors(int32 entryIndex)
+{
+	if (entryIndex < 0 || (size_t)entryIndex >= fPoFile.Entries().size()) {
+		_ClearEditors();
+		return;
+	}
+
+	POEntry& entry = fPoFile.Entries()[entryIndex];
+
+	while (fSourceTabView->CountTabs() > 0)
+		delete fSourceTabView->RemoveTab(0);
+	fSourceTextViews.clear();
+	_AddReadOnlyTab(fSourceTabView, fSourceTextViews, "msgid", entry.msgid);
+	if (entry.HasPlural())
+		_AddReadOnlyTab(fSourceTabView, fSourceTextViews, "msgid_plural", entry.msgidPlural);
+
+	while (fTranslationTabView->CountTabs() > 0)
+		delete fTranslationTabView->RemoveTab(0);
+	fTranslationTextViews.clear();
+	if (entry.HasPlural()) {
+		for (size_t i = 0; i < entry.msgstr.size(); i++) {
+			BString label("msgstr[");
+			label << (int32)i << "]";
+			_AddEditableTab(fTranslationTabView, fTranslationTextViews, label.String(),
+				entry.msgstr[i]);
+		}
+	} else {
+		_AddEditableTab(fTranslationTabView, fTranslationTextViews, "msgstr",
+			entry.msgstr.empty() ? BString() : entry.msgstr[0]);
+	}
+
+	fSourceTabView->Select(0);
+
+	fPreviousView->SetText(entry.previousMsgid.String());
+
+	BString ctx;
+	if (!entry.msgctxt.IsEmpty())
+		ctx << "msgctxt: " << entry.msgctxt << "\n\n";
+	for (size_t i = 0; i < entry.references.size(); i++)
+		ctx << entry.references[i] << "\n";
+	fContextView->SetText(ctx.String());
+
+	fCommentView->SetText(entry.comment.String());
+	fTranslatorCommentView->SetText(entry.tcomment.String());
+
+	BString lineLabel("Line ");
+	lineLabel << entry.lineNumber;
+	fLineNumberView->SetText(lineLabel.String());
+}
+
+
+void
+MainWindow::_PullCurrentEditorTextIntoModel()
+{
+	if (fCurrentEntryIndex < 0 || (size_t)fCurrentEntryIndex >= fPoFile.Entries().size())
+		return;
+
+	POEntry& entry = fPoFile.Entries()[fCurrentEntryIndex];
+	bool changed = false;
+
+	if (entry.HasPlural()) {
+		for (size_t i = 0; i < fTranslationTextViews.size() && i < entry.msgstr.size(); i++) {
+			BString text(fTranslationTextViews[i]->Text());
+			if (text != entry.msgstr[i]) {
+				entry.msgstr[i] = text;
+				changed = true;
+			}
+		}
+	} else if (!fTranslationTextViews.empty()) {
+		BString text(fTranslationTextViews[0]->Text());
+		if (entry.msgstr.empty())
+			entry.msgstr.resize(1);
+		if (text != entry.msgstr[0]) {
+			entry.msgstr[0] = text;
+			changed = true;
+		}
+	}
+
+	if (changed) {
+		if (entry.IsFuzzy()) {
+			entry.SetFuzzy(false);
+			entry.previousMsgctxt = "";
+			entry.previousMsgid = "";
+			entry.previousMsgidPlural = "";
+		}
+		_RefreshEntryItemState(fCurrentEntryIndex);
+	}
+}
+
+
+void
+MainWindow::_RefreshEntryItemState(int32 entryIndex)
+{
+	int32 row = _RowForEntryIndex(entryIndex);
+	if (row < 0)
+		return;
+	EntryItem* item = static_cast<EntryItem*>(fEntryList->ItemAt(row));
+	if (item == NULL)
+		return;
+	item->SetState(fPoFile.Entries()[entryIndex].State());
+	fEntryList->InvalidateItem(row);
+	_UpdateStatusBar();
+}
+
+
+void
+MainWindow::_GoToEntry(int32 delta)
+{
+	int32 row = fEntryList->CurrentSelection();
+	if (row < 0)
+		return;
+	int32 newRow = row + delta;
+	if (newRow < 0)
+		newRow = 0;
+	if (newRow >= fEntryList->CountItems())
+		newRow = fEntryList->CountItems() - 1;
+	if (newRow != row) {
+		fEntryList->Select(newRow);
+		fEntryList->ScrollToSelection();
+	}
+}
+
+
+void
+MainWindow::_GoToNextNeedingWork()
+{
+	int32 row = fEntryList->CurrentSelection();
+	int32 count = fEntryList->CountItems();
+	if (count == 0)
+		return;
+	if (row < 0)
+		row = -1;
+	for (int32 i = 1; i <= count; i++) {
+		int32 candidate = (row + i) % count;
+		EntryItem* item = static_cast<EntryItem*>(fEntryList->ItemAt(candidate));
+		if (item != NULL
+				&& (item->State() == kStateUntranslated || item->State() == kStateFuzzy)) {
+			fEntryList->Select(candidate);
+			fEntryList->ScrollToSelection();
+			return;
+		}
+	}
+}
+
+
+void
+MainWindow::_ToggleFuzzy()
+{
+	if (fCurrentEntryIndex < 0)
+		return;
+	_PullCurrentEditorTextIntoModel();
+	POEntry& entry = fPoFile.Entries()[fCurrentEntryIndex];
+	entry.SetFuzzy(!entry.IsFuzzy());
+	fDirty = true;
+	_RefreshEntryItemState(fCurrentEntryIndex);
+	_UpdateTitle();
+}
+
+
+void
+MainWindow::_CopyFromSource()
+{
+	if (fCurrentEntryIndex < 0 || fTranslationTextViews.empty())
+		return;
+	int32 transIdx = fTranslationTabView->Selection();
+	if (transIdx < 0 || (size_t)transIdx >= fTranslationTextViews.size())
+		transIdx = 0;
+	int32 srcIdx = (fSourceTextViews.size() > 1 && transIdx > 0) ? 1 : 0;
+	if ((size_t)srcIdx >= fSourceTextViews.size())
+		srcIdx = 0;
+	fTranslationTextViews[transIdx]->SetText(fSourceTextViews[srcIdx]->Text());
+	fDirty = true;
+	_UpdateTitle();
+}
+
+
+void
+MainWindow::_CompileMo()
+{
+	if (!fHasFile || fCurrentPath.IsEmpty())
+		return;
+	_Save(false);
+
+	BString moPath(fCurrentPath);
+	int32 dot = moPath.FindLast('.');
+	if (dot >= 0)
+		moPath.Truncate(dot);
+	moPath << ".mo";
+
+	BString report;
+	bool ok = POFile::CompileMo(fCurrentPath.String(), moPath.String(), report);
+	BString text = ok ? "Compiled .mo successfully." : report;
+	(new BAlert(".mo", text.String(), "OK"))->Go();
+}
+
+
+void
+MainWindow::_ShowPoProperties()
+{
+	if (!fHasFile)
+		return;
+	(new POMetadataWindow(fPoFile.Metadata(), BMessenger(this)))->Show();
+}
+
+
+void
+MainWindow::_ShowPoHeader()
+{
+	if (!fHasFile)
+		return;
+	(new HeaderWindow(fPoFile.HeaderComment(), BMessenger(this)))->Show();
+}
+
+
+void
+MainWindow::_ShowTranslatorComment()
+{
+	if (!fHasFile || fCurrentEntryIndex < 0)
+		return;
+	POEntry& entry = fPoFile.Entries()[fCurrentEntryIndex];
+	(new TranslatorCommentWindow(entry.tcomment, fCurrentEntryIndex, BMessenger(this)))->Show();
+}
+
+
+void
+MainWindow::_ShowFindSource()
+{
+	if (!fHasFile)
+		return;
+	fFindMatchEntry = -1;
+	(new FindReplaceWindow(false, BMessenger(this)))->Show();
+}
+
+
+void
+MainWindow::_ShowFindReplaceTranslation()
+{
+	if (!fHasFile)
+		return;
+	fFindMatchEntry = -1;
+	(new FindReplaceWindow(true, BMessenger(this)))->Show();
+}
+
+
+void
+MainWindow::_HandleFindNext(BMessage* message)
+{
+	BString query;
+	bool caseSensitive = false;
+	bool searchSource = false;
+	message->FindString("query", &query);
+	message->FindBool("caseSensitive", &caseSensitive);
+	message->FindBool("searchSource", &searchSource);
+
+	BMessenger replyTo;
+	message->FindMessenger("replyTo", &replyTo);
+
+	if (query.IsEmpty() || !fHasFile) {
+		BMessage reply('fnrs');
+		reply.AddBool("found", false);
+		replyTo.SendMessage(&reply);
+		return;
+	}
+
+	_PullCurrentEditorTextIntoModel();
+
+	BString needle = query;
+	if (!caseSensitive)
+		needle.ToLower();
+
+	int32 count = (int32)fPoFile.Entries().size();
+	int32 startRow = fEntryList->CurrentSelection();
+	int32 startEntry = (startRow >= 0) ? fVisibleEntries[startRow] : -1;
+
+	for (int32 step = 1; step <= count; step++) {
+		int32 candidate = (startEntry + step) % count;
+		if (candidate < 0)
+			candidate += count;
+		POEntry& entry = fPoFile.Entries()[candidate];
+
+		BString haystack = searchSource ? entry.msgid
+			: (entry.msgstr.empty() ? BString() : entry.msgstr[0]);
+		BString compareHaystack = haystack;
+		if (!caseSensitive)
+			compareHaystack.ToLower();
+
+		int32 matchPos = compareHaystack.FindFirst(needle);
+		if (matchPos >= 0) {
+			int32 row = _RowForEntryIndex(candidate);
+			if (row < 0) {
+				// entry filtered out of current view; skip it
+				continue;
+			}
+			fEntryList->Select(row);
+			fEntryList->ScrollToSelection();
+
+			fFindMatchEntry = candidate;
+			fFindMatchTab = 0;
+			fFindMatchStart = matchPos;
+			fFindMatchLength = query.Length();
+			fFindInSource = searchSource;
+
+			BTextView* view = searchSource
+				? (fSourceTextViews.empty() ? NULL : fSourceTextViews[0])
+				: (fTranslationTextViews.empty() ? NULL : fTranslationTextViews[0]);
+			if (view != NULL) {
+				view->Select(matchPos, matchPos + fFindMatchLength);
+				view->ScrollToOffset(matchPos);
+				view->MakeFocus(true);
+			}
+
+			BMessage reply('fnrs');
+			reply.AddBool("found", true);
+			replyTo.SendMessage(&reply);
+			return;
+		}
+	}
+
+	BMessage reply('fnrs');
+	reply.AddBool("found", false);
+	replyTo.SendMessage(&reply);
+}
+
+
+void
+MainWindow::_HandleReplace(BMessage* message)
+{
+	BString replacement;
+	message->FindString("replacement", &replacement);
+
+	if (fFindMatchEntry >= 0 && !fFindInSource
+			&& (size_t)fFindMatchEntry < fPoFile.Entries().size()) {
+		POEntry& entry = fPoFile.Entries()[fFindMatchEntry];
+		if (!entry.msgstr.empty()) {
+			BString text = entry.msgstr[0];
+			if (fFindMatchStart >= 0 && fFindMatchStart + fFindMatchLength <= text.Length()) {
+				BString updated(text.String(), fFindMatchStart);
+				updated << replacement;
+				updated << (text.String() + fFindMatchStart + fFindMatchLength);
+				entry.msgstr[0] = updated;
+				fDirty = true;
+				if (fFindMatchEntry == fCurrentEntryIndex && !fTranslationTextViews.empty())
+					fTranslationTextViews[0]->SetText(updated.String());
+				_RefreshEntryItemState(fFindMatchEntry);
+				_UpdateTitle();
+			}
+		}
+		fFindMatchEntry = -1;
+	}
+
+	_HandleFindNext(message);
+}

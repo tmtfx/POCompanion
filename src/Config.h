@@ -1,0 +1,79 @@
+#ifndef POCOMPANION_CONFIG_H
+#define POCOMPANION_CONFIG_H
+
+#include <String.h>
+#include <SupportDefs.h>
+#include <vector>
+#include <utility>
+
+// Small hand-written INI reader/writer, schema-compatible with HaiPO's
+// sample_config.ini ([General]/[Listing]/[Translator] sections), persisted
+// under B_USER_NONPACKAGED_DATA_DIRECTORY/POCompanion/config.ini.
+class Config {
+public:
+	Config();
+
+	status_t Load();
+	status_t Save();
+
+	static BString SettingsFilePath();
+
+	// [General]
+	int32 Sort() const;
+	void SetSort(int32 value);
+	bool TranslationMemoryEnabled() const;
+	void SetTranslationMemoryEnabled(bool value);
+	int32 ModifierKey() const;
+	void SetModifierKey(int32 value);
+	bool SpellCheckingEnabled() const;
+	void SetSpellCheckingEnabled(bool value);
+	bool MimeCheckEnabled() const;
+	void SetMimeCheckEnabled(bool value);
+	bool CheckLangEnabled() const;
+	void SetCheckLangEnabled(bool value);
+	bool CompileMoOnSave() const;
+	void SetCompileMoOnSave(bool value);
+
+	// [Listing]
+	bool ShowFuzzy() const;
+	void SetShowFuzzy(bool value);
+	bool ShowUntranslated() const;
+	void SetShowUntranslated(bool value);
+	bool ShowTranslated() const;
+	void SetShowTranslated(bool value);
+	bool ShowObsolete() const;
+	void SetShowObsolete(bool value);
+
+	// [Translator]
+	BString TranslatorName() const;
+	void SetTranslatorName(const BString& value);
+	BString TranslatorMail() const;
+	void SetTranslatorMail(const BString& value);
+	BString TranslatorTeam() const;
+	void SetTranslatorTeam(const BString& value);
+	BString TranslatorTeamMail() const;
+	void SetTranslatorTeamMail(const BString& value);
+	BString AcceptedLanguages() const;		// comma-separated ISO codes
+	void SetAcceptedLanguages(const BString& value);
+
+	bool HasTranslatorProfile() const;
+
+private:
+	BString _Get(const char* section, const char* key, const char* def) const;
+	void _Set(const char* section, const char* key, const char* value);
+	bool _GetBool(const char* section, const char* key, bool def) const;
+	void _SetBool(const char* section, const char* key, bool value);
+	int32 _GetInt(const char* section, const char* key, int32 def) const;
+	void _SetInt(const char* section, const char* key, int32 value);
+
+	struct Section {
+		BString name;
+		std::vector<std::pair<BString, BString> > entries;
+	};
+
+	std::vector<Section>::iterator _FindOrCreateSection(const char* name);
+
+	std::vector<Section> fSections;
+};
+
+#endif // POCOMPANION_CONFIG_H
