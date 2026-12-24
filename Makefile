@@ -23,9 +23,21 @@ OBJDIR := objects
 SOURCES := $(wildcard $(SRCDIR)/*.cpp)
 OBJECTS := $(patsubst $(SRCDIR)/%.cpp,$(OBJDIR)/%.o,$(SOURCES))
 
-.PHONY: all clean run
+ICON_RDEF := data/HaiPO.rdef
+ICON_RSRC := $(OBJDIR)/POCompanion.rsrc
 
-all: $(APP)
+.PHONY: all clean run icon
+
+all: icon
+
+# Embeds the app icon as a resource in the binary itself (rather than a
+# BFS attribute, which addattr-based icon-setting would use and which is
+# lost if the binary is ever copied to a non-BFS filesystem) - runs after
+# every link since the icon needs reapplying each time $(APP) is a fresh
+# file.
+icon: $(APP) $(ICON_RDEF)
+	rc -o $(ICON_RSRC) $(ICON_RDEF)
+	xres -o $(APP) $(ICON_RSRC)
 
 $(APP): $(OBJECTS) | bin
 	$(CXX) $(OBJECTS) -o $@ $(LDFLAGS)
