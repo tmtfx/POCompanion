@@ -29,12 +29,15 @@ AboutWindow::AboutWindow()
 	body->MakeEditable(false);
 	body->SetWordWrap(true);
 	body->SetText(
-		"Inspired by HaiPO, rewritten from scratch using Haiku's native "
-		"Interface Kit - no Python, no polib, no translate-toolkit.\n\n"
+		"A native Haiku PO/POT editor inspired by HaiPO, rewritten from "
+		"scratch in C++.\n\n"
 		"Core editor: open/edit/save .po and .pot files, fuzzy and plural "
 		"handling, state filters, find/replace, PO metadata and header "
 		"editing, automatic backup and recovery, .mo compilation via "
 		"msgfmt.\n\n"
+		"Also includes live spellchecking, a translation memory with fuzzy "
+		"matching and optional Weblate/Crowdin sync, and a machine-"
+		"translation assistant panel.\n\n"
 		"Released under the MIT license.");
 
 	BButton* closeButton = new BButton("close", "Close", new BMessage(kMsgCloseAboutWindow));
