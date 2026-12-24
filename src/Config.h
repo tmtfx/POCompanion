@@ -68,6 +68,20 @@ public:
 
 	bool HasTranslatorProfile() const;
 
+	// [MachineTranslation] - the sliding translation panel (Ctrl+Shift+T).
+	// Per-engine settings are stored as "<engineId>_<key>" so the settings
+	// window can stay modular (each engine only reads/writes its own keys)
+	// without the schema needing to know about every engine in advance.
+	BString TranslationEngineId() const;		// e.g. "libretranslate"
+	void SetTranslationEngineId(const BString& value);
+	BString TranslationSourceLanguage() const;
+	void SetTranslationSourceLanguage(const BString& value);
+	BString TranslationTargetLanguage() const;
+	void SetTranslationTargetLanguage(const BString& value);
+	BString EngineSetting(const BString& engineId, const char* key,
+		const char* defaultValue = "") const;
+	void SetEngineSetting(const BString& engineId, const char* key, const BString& value);
+
 private:
 	BString _Get(const char* section, const char* key, const char* def) const;
 	void _Set(const char* section, const char* key, const char* value);

@@ -352,3 +352,59 @@ Config::HasTranslatorProfile() const
 {
 	return !TranslatorName().IsEmpty() && !TranslatorMail().IsEmpty();
 }
+
+// ---------------------------------------------------------------------
+// [MachineTranslation]
+// ---------------------------------------------------------------------
+
+BString
+Config::TranslationEngineId() const
+{
+	return _Get("MachineTranslation", "engine", "libretranslate");
+}
+
+void
+Config::SetTranslationEngineId(const BString& value)
+{
+	_Set("MachineTranslation", "engine", value.String());
+}
+
+BString
+Config::TranslationSourceLanguage() const
+{
+	return _Get("MachineTranslation", "src_lang", "en");
+}
+
+void
+Config::SetTranslationSourceLanguage(const BString& value)
+{
+	_Set("MachineTranslation", "src_lang", value.String());
+}
+
+BString
+Config::TranslationTargetLanguage() const
+{
+	return _Get("MachineTranslation", "trg_lang", "");
+}
+
+void
+Config::SetTranslationTargetLanguage(const BString& value)
+{
+	_Set("MachineTranslation", "trg_lang", value.String());
+}
+
+BString
+Config::EngineSetting(const BString& engineId, const char* key, const char* defaultValue) const
+{
+	BString fullKey(engineId);
+	fullKey << "_" << key;
+	return _Get("MachineTranslation", fullKey.String(), defaultValue);
+}
+
+void
+Config::SetEngineSetting(const BString& engineId, const char* key, const BString& value)
+{
+	BString fullKey(engineId);
+	fullKey << "_" << key;
+	_Set("MachineTranslation", fullKey.String(), value.String());
+}

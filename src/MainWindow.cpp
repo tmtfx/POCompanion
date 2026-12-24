@@ -13,6 +13,9 @@
 #include "SortOrderWindow.h"
 #include "SpellChecker.h"
 #include "SpellcheckSettingsWindow.h"
+#include "TranslationEngine.h"
+#include "LibreTranslateEngine.h"
+#include "TranslationSettingsWindow.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -28,6 +31,7 @@
 #include <PopUpMenu.h>
 #include <Roster.h>
 #include <ScrollView.h>
+#include <Size.h>
 #include <View.h>
 
 #include <kernel/OS.h>
@@ -244,6 +248,21 @@ struct ValidateTask {
 };
 
 
+struct TranslateTask {
+	BMessenger target;
+	BString text;
+	BString sourceLanguage;
+	BString targetLanguage;
+	BString engineId;
+	BString server;
+	BString apiKey;
+};
+
+
+static const float kTranslatePanelHeight = 130.0f;
+static const int32 kTranslateAnimSteps = 10;
+
+
 MainWindow::MainWindow()
 	:
 	BWindow(BRect(80, 60, 1100, 760), kAppName, B_TITLED_WINDOW,
@@ -259,7 +278,17 @@ MainWindow::MainWindow()
 	fFindMatchTab(-1),
 	fFindMatchStart(-1),
 	fFindMatchLength(0),
-	fFindInSource(false)
+	fFindInSource(false),
+	fTranslatePanel(NULL),
+	fTranslateSrcLangField(NULL),
+	fTranslateDstLangField(NULL),
+	fTranslateSourceView(NULL),
+	fTranslateTargetView(NULL),
+	fTranslateButton(NULL),
+	fTranslatePanelOpen(false),
+	fTranslatePanelOpening(false),
+	fTranslateAnimStep(0),
+	fTranslateAnimRunner(NULL)
 {
 	fConfig.Load();
 
@@ -289,6 +318,7 @@ MainWindow::~MainWindow()
 	delete fSavePanel;
 	delete fPulseRunner;
 	delete fSpellChecker;
+	delete fTranslateAnimRunner;
 }
 
 
@@ -369,6 +399,10 @@ MainWindow::_BuildMenuBar()
 		new BMessage(kMsgFindReplaceTranslation), 'F', B_COMMAND_KEY | B_SHIFT_KEY);
 	translationMenu->AddItem(findRepItem);
 	fFileDependentItems.push_back(findRepItem);
+	translationMenu->AddSeparatorItem();
+	fTranslatePanelItem = new BMenuItem("Translation assistant", new BMessage(kMsgToggleTranslatePanel),
+		'T', B_COMMAND_KEY | B_SHIFT_KEY);
+	translationMenu->AddItem(fTranslatePanelItem);
 	fMenuBar->AddItem(translationMenu);
 
 	BMenu* viewMenu = new BMenu("View");
@@ -391,6 +425,8 @@ MainWindow::_BuildMenuBar()
 		new BMessage(kMsgUserSettings)));
 	settingsMenu->AddItem(new BMenuItem("Spellcheck" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgSpellcheckSettings)));
+	settingsMenu->AddItem(new BMenuItem("Translation" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgTranslationSettings)));
 	fMenuBar->AddItem(settingsMenu);
 
 	BMenu* aboutMenu = new BMenu("About");
@@ -453,8 +489,11 @@ MainWindow::_BuildLayout()
 	fProgressBar = new BStatusBar("progress", "Translated: ");
 	fStatusView = new BStringView("status", "");
 
+	BView* translatePanel = _BuildTranslatePanel();
+
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
 		.Add(fMenuBar)
+		.Add(translatePanel)
 		.AddSplit(B_HORIZONTAL, 0.0f)
 			.Add(entryScroll, 1)
 			.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 2)
@@ -474,6 +513,51 @@ MainWindow::_BuildLayout()
 			.SetInsets(B_USE_WINDOW_SPACING, B_USE_SMALL_SPACING, B_USE_WINDOW_SPACING,
 				B_USE_SMALL_SPACING)
 		.End();
+}
+
+
+BView*
+MainWindow::_BuildTranslatePanel()
+{
+	fTranslateSrcLangField = new BTextControl("fromlang", "From:",
+		fConfig.TranslationSourceLanguage().String(), NULL);
+	BString defaultTarget = fConfig.TranslationTargetLanguage();
+	if (defaultTarget.IsEmpty())
+		defaultTarget = "it";
+	fTranslateDstLangField = new BTextControl("tolang", "To:", defaultTarget.String(), NULL);
+	fTranslateSrcLangField->SetDivider(35);
+	fTranslateDstLangField->SetDivider(20);
+	fTranslateSrcLangField->SetExplicitMaxSize(BSize(90, B_SIZE_UNSET));
+	fTranslateDstLangField->SetExplicitMaxSize(BSize(90, B_SIZE_UNSET));
+
+	fTranslateSourceView = new BTextView("translatesource");
+	fTranslateSourceView->SetWordWrap(true);
+	fTranslateTargetView = new BTextView("translatetarget");
+	fTranslateTargetView->SetWordWrap(true);
+	fTranslateTargetView->MakeEditable(false);
+
+	fTranslateButton = new BButton("translatebtn", "Translate" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgRunTranslation));
+
+	fTranslatePanel = new BView("translatepanel", B_WILL_DRAW);
+	fTranslatePanel->SetExplicitMinSize(BSize(B_SIZE_UNSET, 0));
+	fTranslatePanel->SetExplicitMaxSize(BSize(B_SIZE_UNSET, 0));
+	fTranslatePanel->SetExplicitPreferredSize(BSize(B_SIZE_UNSET, 0));
+
+	BLayoutBuilder::Group<>(fTranslatePanel, B_HORIZONTAL, B_USE_SMALL_SPACING)
+		.SetInsets(B_USE_WINDOW_SPACING, B_USE_SMALL_SPACING, B_USE_WINDOW_SPACING,
+			B_USE_SMALL_SPACING)
+		.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 1)
+			.Add(fTranslateSrcLangField)
+			.Add(new BScrollView("srcscroll", fTranslateSourceView, 0, false, true))
+		.End()
+		.Add(fTranslateButton)
+		.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 1)
+			.Add(fTranslateDstLangField)
+			.Add(new BScrollView("dstscroll", fTranslateTargetView, 0, false, true))
+		.End();
+
+	return fTranslatePanel;
 }
 
 
@@ -743,6 +827,30 @@ MainWindow::MessageReceived(BMessage* message)
 				static_cast<EditableTextView*>(fTranslationTextViews[i])->UpdateSpellingHighlights();
 			break;
 		}
+
+		case kMsgTranslationSettings:
+			(new TranslationSettingsWindow(fConfig, BMessenger(this)))->Show();
+			break;
+
+		case kMsgSaveTranslationSettings:
+			_HandleSaveTranslationSettings(message);
+			break;
+
+		case kMsgToggleTranslatePanel:
+			_ToggleTranslatePanel();
+			break;
+
+		case 'tAnm':
+			_AdvanceTranslatePanelAnimation();
+			break;
+
+		case kMsgRunTranslation:
+			_RunTranslation();
+			break;
+
+		case kMsgTranslationDone:
+			_HandleTranslationDone(message);
+			break;
 
 		case kMsgSaveProfile:
 		{
@@ -1834,4 +1942,146 @@ MainWindow::_HandleSortMove(BMessage* message)
 	_RebuildSortMenu();
 	if (fConfig.SortByStateEnabled())
 		_ReloadEntryList();
+}
+
+
+void
+MainWindow::_ToggleTranslatePanel()
+{
+	if (fTranslateAnimRunner != NULL) {
+		delete fTranslateAnimRunner;
+		fTranslateAnimRunner = NULL;
+	}
+
+	fTranslatePanelOpening = !fTranslatePanelOpen;
+	fTranslateAnimStep = 0;
+	fTranslatePanelItem->SetMarked(fTranslatePanelOpening);
+
+	if (fTranslatePanelOpening) {
+		// Pre-fill the field to translate with the current selection in
+		// the active *source* tab (msgid/msgid_plural), matching HaiPO:
+		// you're translating from the original text, not from whatever
+		// partial draft you already have in the translation field.
+		int32 activeSrcTab = fSourceTabView->Selection();
+		if (activeSrcTab >= 0 && (size_t)activeSrcTab < fSourceTextViews.size()) {
+			BTextView* view = fSourceTextViews[activeSrcTab];
+			int32 selStart, selEnd;
+			view->GetSelection(&selStart, &selEnd);
+			if (selEnd > selStart) {
+				BString selected(view->Text() + selStart, selEnd - selStart);
+				fTranslateSourceView->SetText(selected.String());
+			}
+		}
+	}
+
+	fTranslateAnimRunner = new BMessageRunner(BMessenger(this), new BMessage('tAnm'), 15000,
+		kTranslateAnimSteps);
+}
+
+
+void
+MainWindow::_AdvanceTranslatePanelAnimation()
+{
+	fTranslateAnimStep++;
+	float progress = (float)fTranslateAnimStep / kTranslateAnimSteps;
+	if (progress > 1.0f)
+		progress = 1.0f;
+
+	float height = fTranslatePanelOpening ? kTranslatePanelHeight * progress
+		: kTranslatePanelHeight * (1.0f - progress);
+
+	fTranslatePanel->SetExplicitMinSize(BSize(B_SIZE_UNSET, height));
+	fTranslatePanel->SetExplicitMaxSize(BSize(B_SIZE_UNSET, height));
+	fTranslatePanel->SetExplicitPreferredSize(BSize(B_SIZE_UNSET, height));
+	fTranslatePanel->InvalidateLayout();
+
+	if (fTranslateAnimStep >= kTranslateAnimSteps) {
+		fTranslatePanelOpen = fTranslatePanelOpening;
+		delete fTranslateAnimRunner;
+		fTranslateAnimRunner = NULL;
+	}
+}
+
+
+void
+MainWindow::_RunTranslation()
+{
+	TranslateTask* task = new TranslateTask();
+	task->target = BMessenger(this);
+	task->text = fTranslateSourceView->Text();
+	task->sourceLanguage = fTranslateSrcLangField->Text();
+	task->targetLanguage = fTranslateDstLangField->Text();
+	task->engineId = fConfig.TranslationEngineId();
+	task->server = fConfig.EngineSetting(task->engineId, "server", "http://127.0.0.1:5000");
+	task->apiKey = fConfig.EngineSetting(task->engineId, "apikey", "");
+
+	fConfig.SetTranslationSourceLanguage(task->sourceLanguage);
+	fConfig.SetTranslationTargetLanguage(task->targetLanguage);
+	fConfig.Save();
+
+	fTranslateTargetView->SetText("Translating" B_UTF8_ELLIPSIS);
+
+	thread_id thread = spawn_thread(_TranslateThreadEntry, "pocompanion-translate",
+		B_LOW_PRIORITY, task);
+	if (thread >= 0)
+		resume_thread(thread);
+	else
+		delete task;
+}
+
+
+int32
+MainWindow::_TranslateThreadEntry(void* data)
+{
+	TranslateTask* task = (TranslateTask*)data;
+
+	// Only one engine exists today; a real registry would switch on
+	// task->engineId here once a second engine is added.
+	LibreTranslateEngine engine(task->server, task->apiKey);
+
+	BString result, error;
+	status_t status = engine.Translate(task->text, task->sourceLanguage, task->targetLanguage,
+		result, error);
+
+	BMessage done(kMsgTranslationDone);
+	done.AddBool("ok", status == B_OK);
+	done.AddString("result", result);
+	done.AddString("error", error);
+	task->target.SendMessage(&done);
+
+	delete task;
+	return 0;
+}
+
+
+void
+MainWindow::_HandleTranslationDone(BMessage* message)
+{
+	bool ok = false;
+	BString result, error;
+	message->FindBool("ok", &ok);
+	message->FindString("result", &result);
+	message->FindString("error", &error);
+	fTranslateTargetView->SetText(ok ? result.String() : error.String());
+}
+
+
+void
+MainWindow::_HandleSaveTranslationSettings(BMessage* message)
+{
+	BString engineId;
+	if (message->FindString("engineId", &engineId) == B_OK)
+		fConfig.SetTranslationEngineId(engineId);
+
+	BString id, value;
+	for (int32 i = 0; message->FindString("engineId_for_server", i, &id) == B_OK; i++) {
+		if (message->FindString("server", i, &value) == B_OK)
+			fConfig.SetEngineSetting(id, "server", value);
+	}
+	for (int32 i = 0; message->FindString("engineId_for_apikey", i, &id) == B_OK; i++) {
+		if (message->FindString("apikey", i, &value) == B_OK)
+			fConfig.SetEngineSetting(id, "apikey", value);
+	}
+
+	fConfig.Save();
 }

@@ -12,6 +12,8 @@
 #include <StatusBar.h>
 #include <StringView.h>
 #include <MessageRunner.h>
+#include <TextControl.h>
+#include <Button.h>
 
 #include <vector>
 
@@ -36,6 +38,7 @@ public:
 private:
 	void _BuildMenuBar();
 	void _BuildLayout();
+	BView* _BuildTranslatePanel();
 	void _PopulateRecentMenu();
 
 	void _OpenPanel();
@@ -82,6 +85,13 @@ private:
 	void _HandleSortToggle(BMessage* message);
 	void _HandleSortMove(BMessage* message);
 
+	void _ToggleTranslatePanel();
+	void _AdvanceTranslatePanelAnimation();
+	void _RunTranslation();
+	void _HandleTranslationDone(BMessage* message);
+	void _HandleSaveTranslationSettings(BMessage* message);
+	static int32 _TranslateThreadEntry(void* data);
+
 	BString _BackupPath() const;
 	void _WriteBackup();
 	void _RemoveBackup(const BString& path);
@@ -110,6 +120,7 @@ private:
 	BMenuItem* fTranslatedFilterItem;
 	BMenuItem* fObsoleteFilterItem;
 	BMenuItem* fSortItem;
+	BMenuItem* fTranslatePanelItem;
 	std::vector<BMenuItem*> fFileDependentItems;
 
 	EntryListView* fEntryList;
@@ -135,6 +146,18 @@ private:
 	int32 fFindMatchStart;
 	int32 fFindMatchLength;
 	bool fFindInSource;
+
+	// Sliding translation assistant panel (Ctrl+Shift+T)
+	BView* fTranslatePanel;
+	BTextControl* fTranslateSrcLangField;
+	BTextControl* fTranslateDstLangField;
+	BTextView* fTranslateSourceView;
+	BTextView* fTranslateTargetView;
+	BButton* fTranslateButton;
+	bool fTranslatePanelOpen;
+	bool fTranslatePanelOpening;
+	int32 fTranslateAnimStep;
+	BMessageRunner* fTranslateAnimRunner;
 };
 
 #endif // POCOMPANION_MAINWINDOW_H

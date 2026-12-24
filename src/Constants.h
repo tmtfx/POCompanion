@@ -47,6 +47,7 @@ enum {
 	kMsgGeneralSettings = 'sGen',
 	kMsgUserSettings = 'sUsr',
 	kMsgSpellcheckSettings = 'sSpl',
+	kMsgTranslationSettings = 'sTrn',
 
 	// About menu
 	kMsgHelp = 'aHlp',
@@ -92,6 +93,12 @@ enum {
 	// Settings window
 	kMsgSaveGeneralSettings = 'sgSv',
 	kMsgSaveSpellcheckSettings = 'ssSv',
+	kMsgSaveTranslationSettings = 'stSv',
+
+	// Translation panel (View menu's hidden "Translate" strip, Ctrl+Shift+T)
+	kMsgToggleTranslatePanel = 'tTgl',
+	kMsgRunTranslation = 'tRun',
+	kMsgTranslationDone = 'tDne',
 
 	// About window
 	kMsgCloseAbout = 'abCl',
