@@ -6,14 +6,19 @@ senza dipendere da Python o da librerie Python come polib/babel/translate-toolki
 
 ## Stato
 
-Nucleo editor (v1): apertura/modifica/salvataggio di file `.po`/`.pot`, gestione
-fuzzy/plurali/obsolete, filtri di stato, find/replace, metadata ed header PO,
-backup automatico e recovery, validazione e compilazione `.mo` tramite `msgfmt`
-esterno, profilo traduttore, generazione PO da POT.
+Nucleo editor: apertura/modifica/salvataggio di file `.po`/`.pot`, gestione
+fuzzy/plurali/obsolete, filtri di stato, ordinamento per stato configurabile,
+find/replace, metadata ed header PO, backup automatico e recovery, validazione
+e compilazione `.mo` tramite `msgfmt` esterno, profilo traduttore, generazione
+PO da POT. Correzione ortografica live (libenchant/hunspell) con suggerimenti
+al tasto destro.
 
-Non ancora implementato (vedi roadmap nel piano di progetto): spellcheck,
-Translation Memory, traduzione automatica via rete, server TM, localizzazione
-dell'app stessa.
+Non ancora implementato: Translation Memory, traduzione automatica via rete,
+server TM, localizzazione dell'app stessa.
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE).
 
 ## Build
 
