@@ -13,8 +13,16 @@ e compilazione `.mo` tramite `msgfmt` esterno, profilo traduttore, generazione
 PO da POT. Correzione ortografica live (libenchant/hunspell) con suggerimenti
 al tasto destro.
 
-Non ancora implementato: Translation Memory, traduzione automatica via rete,
-server TM, localizzazione dell'app stessa.
+Traduzione automatica assistita (pannello a scomparsa, Ctrl+Shift+T) con motore
+modulare, di default LibreTranslate via rete.
+
+Memoria di traduzione (Translation Memory): archivio locale SQLite con
+matching fuzzy (Levenshtein), import/export TMX, e provider remoti opzionali
+(Weblate in sola lettura, Crowdin in lettura/scrittura, import bulk una-tantum
+da Pontoon). Transifex non è supportato: l'endpoint esatto della sua API per
+la TM non è stato possibile verificarlo dalla documentazione pubblica.
+
+Non ancora implementato: server TM proprio, localizzazione dell'app stessa.
 
 ## Licenza
 

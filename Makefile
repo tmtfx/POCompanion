@@ -15,7 +15,7 @@ INCLUDES := \
 
 CXX := g++
 CXXFLAGS := -std=c++17 -Wall -O0 -g $(INCLUDES)
-LDFLAGS := -lbe -ltracker -ltranslation -lenchant-2 -lstdc++
+LDFLAGS := -lbe -ltracker -ltranslation -lenchant-2 -lsqlite3 -lstdc++
 
 SRCDIR := src
 OBJDIR := objects

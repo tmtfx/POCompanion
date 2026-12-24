@@ -14,6 +14,7 @@
 #include <MessageRunner.h>
 #include <TextControl.h>
 #include <Button.h>
+#include <ListView.h>
 
 #include <vector>
 
@@ -21,8 +22,10 @@
 #include "Config.h"
 #include "PluralForms.h"
 #include "EntryListView.h"
+#include "TranslationMemory.h"
 
 class SpellChecker;
+class SqliteTranslationMemory;
 
 class MainWindow : public BWindow {
 public:
@@ -92,6 +95,14 @@ private:
 	void _HandleSaveTranslationSettings(BMessage* message);
 	static int32 _TranslateThreadEntry(void* data);
 
+	void _RebuildRemoteTM();
+	void _RunTMSearch(const BString& sourceText);
+	static int32 _TMSearchThreadEntry(void* data);
+	void _HandleTMSearchDone(BMessage* message);
+	void _HandleTMSuggestionChosen(BMessage* message);
+	void _StoreCurrentTranslationInTM(const BString& sourceText, const BString& targetText);
+	void _HandleSaveTranslationMemorySettings(BMessage* message);
+
 	BString _BackupPath() const;
 	void _WriteBackup();
 	void _RemoveBackup(const BString& path);
@@ -102,6 +113,10 @@ private:
 	Config fConfig;
 	PluralForms fPluralForms;
 	SpellChecker* fSpellChecker;
+	SqliteTranslationMemory* fLocalTM;
+	TranslationMemory* fRemoteTM;		// NULL when no remote provider is configured
+	int32 fTMSearchGeneration;
+	std::vector<TMMatch> fTMCurrentMatches;
 
 	BString fCurrentPath;
 	bool fHasFile;
@@ -135,6 +150,7 @@ private:
 	BTextView* fContextView;
 	BTextView* fCommentView;
 	BTextView* fTranslatorCommentView;
+	BListView* fTMListView;
 
 	BStringView* fLineNumberView;
 	BStatusBar* fProgressBar;

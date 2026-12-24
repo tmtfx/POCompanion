@@ -16,6 +16,10 @@
 #include "TranslationEngine.h"
 #include "LibreTranslateEngine.h"
 #include "TranslationSettingsWindow.h"
+#include "SqliteTranslationMemory.h"
+#include "WeblateTranslationMemory.h"
+#include "CrowdinTranslationMemory.h"
+#include "TranslationMemorySettingsWindow.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -259,6 +263,59 @@ struct TranslateTask {
 };
 
 
+// Only the remote-provider half of a TM lookup needs a background thread
+// (network I/O) - the local SQLite half is fast enough to run inline on
+// the main thread when an entry is loaded. generation lets stale results
+// from a slow remote provider be discarded if the user has since
+// navigated to a different entry.
+struct TMSearchTask {
+	BMessenger target;
+	BString sourceText;
+	BString sourceLanguage;
+	BString targetLanguage;
+	BString providerId;
+	BString providerServer;
+	BString providerToken;
+	BString providerTmIds;
+	int32 generation;
+};
+
+
+// Fire-and-forget: saving a translation to a remote TM is best-effort
+// network I/O and must never block saving the PO file itself, and isn't
+// reported back to the window at all (Weblate doesn't even support it).
+struct TMStoreTask {
+	BString providerId;
+	BString providerServer, providerToken, providerTmIds, providerWriteTmId;
+	BString sourceText, targetText, sourceLang, targetLang;
+};
+
+
+static int32
+TMStoreThreadEntry(void* data)
+{
+	TMStoreTask* task = (TMStoreTask*)data;
+
+	TranslationMemory* provider = NULL;
+	if (task->providerId == "weblate")
+		provider = new WeblateTranslationMemory(task->providerServer, task->providerToken);
+	else if (task->providerId == "crowdin") {
+		provider = new CrowdinTranslationMemory(task->providerToken, task->providerTmIds,
+			task->providerWriteTmId);
+	}
+
+	if (provider != NULL) {
+		BString error;
+		provider->Store(task->sourceText, task->targetText, task->sourceLang, task->targetLang,
+			error);
+		delete provider;
+	}
+
+	delete task;
+	return 0;
+}
+
+
 static const float kTranslatePanelHeight = 130.0f;
 static const int32 kTranslateAnimSteps = 10;
 
@@ -268,6 +325,9 @@ MainWindow::MainWindow()
 	BWindow(BRect(80, 60, 1100, 760), kAppName, B_TITLED_WINDOW,
 		B_ASYNCHRONOUS_CONTROLS | B_QUIT_ON_WINDOW_CLOSE),
 	fSpellChecker(NULL),
+	fLocalTM(NULL),
+	fRemoteTM(NULL),
+	fTMSearchGeneration(0),
 	fHasFile(false),
 	fDirty(false),
 	fCurrentEntryIndex(-1),
@@ -300,6 +360,9 @@ MainWindow::MainWindow()
 	if (fConfig.SpellCheckingEnabled() && !fConfig.SpellDictionary().IsEmpty())
 		fSpellChecker->LoadDictionary(fConfig.SpellDictionary());
 
+	fLocalTM = new SqliteTranslationMemory(fConfig.TMMatchThreshold());
+	_RebuildRemoteTM();
+
 	SetSizeLimits(640, 100000, 420, 100000);
 
 	_BuildMenuBar();
@@ -319,6 +382,8 @@ MainWindow::~MainWindow()
 	delete fPulseRunner;
 	delete fSpellChecker;
 	delete fTranslateAnimRunner;
+	delete fLocalTM;
+	delete fRemoteTM;
 }
 
 
@@ -427,6 +492,8 @@ MainWindow::_BuildMenuBar()
 		new BMessage(kMsgSpellcheckSettings)));
 	settingsMenu->AddItem(new BMenuItem("Translation" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgTranslationSettings)));
+	settingsMenu->AddItem(new BMenuItem("Translation memory" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgTranslationMemorySettings)));
 	fMenuBar->AddItem(settingsMenu);
 
 	BMenu* aboutMenu = new BMenu("About");
@@ -484,6 +551,11 @@ MainWindow::_BuildLayout()
 	fInfoTabView->TabAt(2)->SetLabel("Comment");
 	fInfoTabView->AddTab(new BScrollView("tcommentscroll", fTranslatorCommentView, 0, false, true));
 	fInfoTabView->TabAt(3)->SetLabel("Translator comment");
+
+	fTMListView = new BListView("tmlist");
+	fTMListView->SetInvocationMessage(new BMessage(kMsgTMSuggestionChosen));
+	fInfoTabView->AddTab(new BScrollView("tmscroll", fTMListView, 0, false, true));
+	fInfoTabView->TabAt(4)->SetLabel("Translation memory");
 
 	fLineNumberView = new BStringView("lineno", "");
 	fProgressBar = new BStatusBar("progress", "Translated: ");
@@ -850,6 +922,26 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case kMsgTranslationDone:
 			_HandleTranslationDone(message);
+			break;
+
+		case kMsgTranslationMemorySettings:
+		{
+			BString targetLang = fHasFile ? fPoFile.MetadataValue("Language", "") : BString();
+			(new TranslationMemorySettingsWindow(fConfig, fConfig.TMSourceLanguage(), targetLang,
+				BMessenger(this)))->Show();
+			break;
+		}
+
+		case kMsgSaveTranslationMemorySettings:
+			_HandleSaveTranslationMemorySettings(message);
+			break;
+
+		case kMsgTMSearchDone:
+			_HandleTMSearchDone(message);
+			break;
+
+		case kMsgTMSuggestionChosen:
+			_HandleTMSuggestionChosen(message);
 			break;
 
 		case kMsgSaveProfile:
@@ -1533,6 +1625,8 @@ MainWindow::_LoadEntryIntoEditors(int32 entryIndex)
 	BString lineLabel("Line ");
 	lineLabel << entry.lineNumber;
 	fLineNumberView->SetText(lineLabel.String());
+
+	_RunTMSearch(entry.msgid);
 }
 
 
@@ -1571,6 +1665,9 @@ MainWindow::_PullCurrentEditorTextIntoModel()
 			entry.previousMsgidPlural = "";
 		}
 		_RefreshEntryItemState(fCurrentEntryIndex);
+
+		if (!entry.HasPlural() && entry.IsTranslated())
+			_StoreCurrentTranslationInTM(entry.msgid, entry.msgstr[0]);
 	}
 }
 
@@ -2084,4 +2181,234 @@ MainWindow::_HandleSaveTranslationSettings(BMessage* message)
 	}
 
 	fConfig.Save();
+}
+
+
+void
+MainWindow::_RebuildRemoteTM()
+{
+	delete fRemoteTM;
+	fRemoteTM = NULL;
+
+	BString providerId = fConfig.TMProviderId();
+	if (providerId == "weblate") {
+		fRemoteTM = new WeblateTranslationMemory(
+			fConfig.TMProviderSetting("weblate", "server", ""),
+			fConfig.TMProviderSetting("weblate", "token", ""));
+	} else if (providerId == "crowdin") {
+		fRemoteTM = new CrowdinTranslationMemory(
+			fConfig.TMProviderSetting("crowdin", "token", ""),
+			fConfig.TMProviderSetting("crowdin", "tmids", ""),
+			fConfig.TMProviderSetting("crowdin", "writetmid", ""));
+	}
+}
+
+
+void
+MainWindow::_RunTMSearch(const BString& sourceText)
+{
+	fTMListView->MakeEmpty();
+	fTMCurrentMatches.clear();
+	fTMSearchGeneration++;
+
+	if (!fConfig.TranslationMemoryEnabled() || sourceText.IsEmpty() || fLocalTM == NULL)
+		return;
+
+	BString sourceLang = fConfig.TMSourceLanguage();
+	BString targetLang = fPoFile.MetadataValue("Language", "");
+	if (targetLang.IsEmpty())
+		return;
+
+	std::vector<TMMatch> matches;
+	BString error;
+	fLocalTM->Search(sourceText, sourceLang, targetLang, 20, matches, error);
+	for (size_t i = 0; i < matches.size(); i++) {
+		fTMCurrentMatches.push_back(matches[i]);
+		BString label;
+		label << (int32)matches[i].score << "% | " << matches[i].target;
+		fTMListView->AddItem(new BStringItem(label.String()));
+	}
+
+	if (fRemoteTM != NULL) {
+		BString providerId = fConfig.TMProviderId();
+
+		TMSearchTask* task = new TMSearchTask();
+		task->target = BMessenger(this);
+		task->sourceText = sourceText;
+		task->sourceLanguage = sourceLang;
+		task->targetLanguage = targetLang;
+		task->providerId = providerId;
+		task->generation = fTMSearchGeneration;
+		if (providerId == "weblate") {
+			task->providerServer = fConfig.TMProviderSetting("weblate", "server", "");
+			task->providerToken = fConfig.TMProviderSetting("weblate", "token", "");
+		} else if (providerId == "crowdin") {
+			task->providerToken = fConfig.TMProviderSetting("crowdin", "token", "");
+			task->providerTmIds = fConfig.TMProviderSetting("crowdin", "tmids", "");
+		}
+
+		thread_id thread = spawn_thread(_TMSearchThreadEntry, "pocompanion-tmsearch",
+			B_LOW_PRIORITY, task);
+		if (thread >= 0)
+			resume_thread(thread);
+		else
+			delete task;
+	}
+}
+
+
+int32
+MainWindow::_TMSearchThreadEntry(void* data)
+{
+	TMSearchTask* task = (TMSearchTask*)data;
+
+	TranslationMemory* provider = NULL;
+	if (task->providerId == "weblate")
+		provider = new WeblateTranslationMemory(task->providerServer, task->providerToken);
+	else if (task->providerId == "crowdin")
+		provider = new CrowdinTranslationMemory(task->providerToken, task->providerTmIds, "");
+
+	BMessage done(kMsgTMSearchDone);
+	done.AddInt32("generation", task->generation);
+
+	if (provider != NULL) {
+		std::vector<TMMatch> matches;
+		BString error;
+		if (provider->Search(task->sourceText, task->sourceLanguage, task->targetLanguage, 20,
+				matches, error)) {
+			for (size_t i = 0; i < matches.size(); i++) {
+				done.AddString("source", matches[i].source);
+				done.AddString("target", matches[i].target);
+				done.AddFloat("score", matches[i].score);
+			}
+		}
+		delete provider;
+	}
+
+	task->target.SendMessage(&done);
+	delete task;
+	return 0;
+}
+
+
+void
+MainWindow::_HandleTMSearchDone(BMessage* message)
+{
+	int32 generation = -1;
+	message->FindInt32("generation", &generation);
+	if (generation != fTMSearchGeneration)
+		return;
+
+	BString source, target;
+	for (int32 i = 0; message->FindString("target", i, &target) == B_OK; i++) {
+		message->FindString("source", i, &source);
+		float score = 0;
+		message->FindFloat("score", i, &score);
+
+		TMMatch match;
+		match.source = source;
+		match.target = target;
+		match.score = score;
+		fTMCurrentMatches.push_back(match);
+
+		BString label;
+		label << (int32)score << "% | " << target;
+		fTMListView->AddItem(new BStringItem(label.String()));
+	}
+}
+
+
+void
+MainWindow::_HandleTMSuggestionChosen(BMessage* message)
+{
+	(void)message;
+	int32 index = fTMListView->CurrentSelection();
+	if (index < 0 || (size_t)index >= fTMCurrentMatches.size())
+		return;
+	if (fTranslationTextViews.empty())
+		return;
+
+	int32 activeTab = fTranslationTabView->Selection();
+	if (activeTab < 0 || (size_t)activeTab >= fTranslationTextViews.size())
+		activeTab = 0;
+
+	fTranslationTextViews[activeTab]->SetText(fTMCurrentMatches[index].target.String());
+	_PullCurrentEditorTextIntoModel();
+}
+
+
+void
+MainWindow::_StoreCurrentTranslationInTM(const BString& sourceText, const BString& targetText)
+{
+	if (!fConfig.TranslationMemoryEnabled() || fLocalTM == NULL)
+		return;
+	if (sourceText.IsEmpty() || targetText.IsEmpty())
+		return;
+
+	BString sourceLang = fConfig.TMSourceLanguage();
+	BString targetLang = fPoFile.MetadataValue("Language", "");
+	if (targetLang.IsEmpty())
+		return;
+
+	BString error;
+	fLocalTM->Store(sourceText, targetText, sourceLang, targetLang, error);
+
+	if (fRemoteTM != NULL) {
+		BString providerId = fConfig.TMProviderId();
+
+		TMStoreTask* task = new TMStoreTask();
+		task->providerId = providerId;
+		task->sourceText = sourceText;
+		task->targetText = targetText;
+		task->sourceLang = sourceLang;
+		task->targetLang = targetLang;
+		if (providerId == "weblate") {
+			task->providerServer = fConfig.TMProviderSetting("weblate", "server", "");
+			task->providerToken = fConfig.TMProviderSetting("weblate", "token", "");
+		} else if (providerId == "crowdin") {
+			task->providerToken = fConfig.TMProviderSetting("crowdin", "token", "");
+			task->providerWriteTmId = fConfig.TMProviderSetting("crowdin", "writetmid", "");
+		}
+
+		thread_id thread = spawn_thread(TMStoreThreadEntry, "pocompanion-tmstore",
+			B_LOW_PRIORITY, task);
+		if (thread >= 0)
+			resume_thread(thread);
+		else
+			delete task;
+	}
+}
+
+
+void
+MainWindow::_HandleSaveTranslationMemorySettings(BMessage* message)
+{
+	bool enabled = false;
+	if (message->FindBool("enabled", &enabled) == B_OK)
+		fConfig.SetTranslationMemoryEnabled(enabled);
+
+	BString srcLang;
+	if (message->FindString("srclang", &srcLang) == B_OK)
+		fConfig.SetTMSourceLanguage(srcLang);
+
+	int32 threshold;
+	if (message->FindInt32("threshold", &threshold) == B_OK)
+		fConfig.SetTMMatchThreshold(threshold);
+
+	BString provider;
+	if (message->FindString("provider", &provider) == B_OK)
+		fConfig.SetTMProviderId(provider);
+
+	BString providerId, key, value;
+	for (int32 i = 0; message->FindString("tm_provider", i, &providerId) == B_OK; i++) {
+		message->FindString("tm_key", i, &key);
+		message->FindString("tm_value", i, &value);
+		fConfig.SetTMProviderSetting(providerId, key.String(), value);
+	}
+
+	fConfig.Save();
+
+	delete fLocalTM;
+	fLocalTM = new SqliteTranslationMemory(fConfig.TMMatchThreshold());
+	_RebuildRemoteTM();
 }

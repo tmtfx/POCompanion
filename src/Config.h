@@ -82,6 +82,19 @@ public:
 		const char* defaultValue = "") const;
 	void SetEngineSetting(const BString& engineId, const char* key, const BString& value);
 
+	// [TranslationMemory] - local SQLite TM is always available when
+	// TranslationMemoryEnabled() (see [General] above); a remote provider
+	// is optional and supplements it the same way an MT engine does.
+	BString TMSourceLanguage() const;			// e.g. "en"
+	void SetTMSourceLanguage(const BString& value);
+	int32 TMMatchThreshold() const;			// fuzzy-match cutoff, 0..100
+	void SetTMMatchThreshold(int32 value);
+	BString TMProviderId() const;				// "none"/"weblate"/"crowdin"
+	void SetTMProviderId(const BString& value);
+	BString TMProviderSetting(const BString& providerId, const char* key,
+		const char* defaultValue = "") const;
+	void SetTMProviderSetting(const BString& providerId, const char* key, const BString& value);
+
 private:
 	BString _Get(const char* section, const char* key, const char* def) const;
 	void _Set(const char* section, const char* key, const char* value);

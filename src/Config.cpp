@@ -408,3 +408,60 @@ Config::SetEngineSetting(const BString& engineId, const char* key, const BString
 	fullKey << "_" << key;
 	_Set("MachineTranslation", fullKey.String(), value.String());
 }
+
+// ---------------------------------------------------------------------
+// [TranslationMemory]
+// ---------------------------------------------------------------------
+
+BString
+Config::TMSourceLanguage() const
+{
+	return _Get("TranslationMemory", "src_lang", "en");
+}
+
+void
+Config::SetTMSourceLanguage(const BString& value)
+{
+	_Set("TranslationMemory", "src_lang", value.String());
+}
+
+int32
+Config::TMMatchThreshold() const
+{
+	return _GetInt("TranslationMemory", "threshold", 70);
+}
+
+void
+Config::SetTMMatchThreshold(int32 value)
+{
+	_SetInt("TranslationMemory", "threshold", value);
+}
+
+BString
+Config::TMProviderId() const
+{
+	return _Get("TranslationMemory", "provider", "none");
+}
+
+void
+Config::SetTMProviderId(const BString& value)
+{
+	_Set("TranslationMemory", "provider", value.String());
+}
+
+BString
+Config::TMProviderSetting(const BString& providerId, const char* key,
+	const char* defaultValue) const
+{
+	BString fullKey(providerId);
+	fullKey << "_" << key;
+	return _Get("TranslationMemory", fullKey.String(), defaultValue);
+}
+
+void
+Config::SetTMProviderSetting(const BString& providerId, const char* key, const BString& value)
+{
+	BString fullKey(providerId);
+	fullKey << "_" << key;
+	_Set("TranslationMemory", fullKey.String(), value.String());
+}
