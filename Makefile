@@ -26,9 +26,21 @@ OBJECTS := $(patsubst $(SRCDIR)/%.cpp,$(OBJDIR)/%.o,$(SOURCES))
 ICON_RDEF := data/HaiPO.rdef
 ICON_RSRC := $(OBJDIR)/POCompanion.rsrc
 
-.PHONY: all clean run icon
+TARGET_DIR ?= bin
+
+.PHONY: all clean run icon install
 
 all: icon
+
+# data/HaiPO.hvif and data/HaiPO.rdef are build-time-only (the icon they
+# describe is already embedded in the binary's resources by the "icon"
+# target) - only plural_forms.txt and the help pages are needed installed.
+install: all
+	mkdir -p $(TARGET_DIR)/POCompanion/data
+	cp $(APP) $(TARGET_DIR)/POCompanion/
+	cp data/plural_forms.txt $(TARGET_DIR)/POCompanion/data/
+	cp -a data/help $(TARGET_DIR)/POCompanion/data/
+	cp LICENSE $(TARGET_DIR)/POCompanion/
 
 # Embeds the app icon as a resource in the binary itself (rather than a
 # BFS attribute, which addattr-based icon-setting would use and which is
