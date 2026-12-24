@@ -26,6 +26,8 @@ enum {
 	kMsgToggleFuzzy = 'tTfz',
 	kMsgPreviousEntry = 'tPrv',
 	kMsgNextEntry = 'tNxt',
+	kMsgPageUpEntry = 'tPgU',
+	kMsgPageDownEntry = 'tPgD',
 	kMsgPoProperties = 'tPrp',
 	kMsgPoHeader = 'tHdr',
 	kMsgCompileMo = 'tCmo',

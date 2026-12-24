@@ -438,6 +438,7 @@ TMDeleteThreadEntry(void* data)
 
 static const float kTranslatePanelHeight = 130.0f;
 static const int32 kTranslateAnimSteps = 10;
+static const int32 kPageJumpDistance = 10;
 
 
 MainWindow::MainWindow()
@@ -618,6 +619,14 @@ MainWindow::_BuildMenuBar()
 		B_COMMAND_KEY);
 	translationMenu->AddItem(nextItem);
 	fFileDependentItems.push_back(nextItem);
+	BMenuItem* pageUpItem = new BMenuItem("Page up", new BMessage(kMsgPageUpEntry), B_PAGE_UP,
+		B_COMMAND_KEY);
+	translationMenu->AddItem(pageUpItem);
+	fFileDependentItems.push_back(pageUpItem);
+	BMenuItem* pageDownItem = new BMenuItem("Page down", new BMessage(kMsgPageDownEntry),
+		B_PAGE_DOWN, B_COMMAND_KEY);
+	translationMenu->AddItem(pageDownItem);
+	fFileDependentItems.push_back(pageDownItem);
 	translationMenu->AddSeparatorItem();
 	BMenuItem* propsItem = new BMenuItem("PO properties" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgPoProperties));
@@ -987,6 +996,14 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case kMsgNextEntry:
 			_GoToEntry(1);
+			break;
+
+		case kMsgPageUpEntry:
+			_GoToEntry(-kPageJumpDistance);
+			break;
+
+		case kMsgPageDownEntry:
+			_GoToEntry(kPageJumpDistance);
 			break;
 
 		case kMsgPoProperties:
@@ -1728,6 +1745,22 @@ MainWindow::_SelectEntryByIndex(int32 entryIndex)
 	_PullCurrentEditorTextIntoModel();
 	fCurrentEntryIndex = entryIndex;
 	_LoadEntryIntoEditors(entryIndex);
+
+	// Every way the entry selection can change - mouse click, the
+	// previous/next/page shortcuts, anything else - routes through here
+	// via fEntryList's SelectionMessage, so focusing the translation
+	// editor here covers all of them at once: ready to type immediately
+	// after picking the next string to translate.
+	if (!fTranslationTextViews.empty()) {
+		int32 activeTab = fTranslationTabView->Selection();
+		if (activeTab < 0 || (size_t)activeTab >= fTranslationTextViews.size())
+			activeTab = 0;
+		BTextView* view = fTranslationTextViews[activeTab];
+		view->MakeFocus(true);
+		int32 length = view->TextLength();
+		view->Select(length, length);
+		view->ScrollToSelection();
+	}
 }
 
 
