@@ -133,12 +133,20 @@ public:
 
 		BFont boldFont(plainFont);
 		boldFont.SetFace(B_BOLD_FACE);
+		BFont italicFont(plainFont);
+		italicFont.SetFace(B_ITALIC_FACE);
 		rgb_color red = { 200, 0, 0, 255 };
 
 		BString text(Text());
 		std::vector<MisspelledRange> ranges = fSpellChecker->FindMisspelledWords(text);
 		for (size_t i = 0; i < ranges.size(); i++) {
-			SetFontAndColor(ranges[i].start, ranges[i].start + ranges[i].length, &boldFont,
+			BString word(text.String() + ranges[i].start, ranges[i].length);
+			// Bold when a fix is one click away via the right-click menu,
+			// italic when the dictionary has nothing to suggest - distinct
+			// enough to tell apart at a glance, without a third color.
+			bool hasSuggestions = !fSpellChecker->Suggestions(word).empty();
+			const BFont* font = hasSuggestions ? &boldFont : &italicFont;
+			SetFontAndColor(ranges[i].start, ranges[i].start + ranges[i].length, font,
 				B_FONT_ALL, &red);
 		}
 	}
