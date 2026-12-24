@@ -81,7 +81,15 @@ private:
 class EditableTextView : public BTextView {
 public:
 	EditableTextView(const char* name, BMessenger target, SpellChecker* spellChecker)
-		: BTextView(name), fTarget(target), fSuppressNotify(false), fSpellChecker(spellChecker) {}
+		: BTextView(name), fTarget(target), fSuppressNotify(false), fSpellChecker(spellChecker)
+	{
+		// BTextView defaults to non-stylable (single uniform run for the
+		// whole text); without this, per-range SetFontAndColor() calls
+		// collapse onto the entire text instead of just the given range -
+		// that's what made every misspelled-word highlight color/bold the
+		// whole field instead of just the word.
+		SetStylable(true);
+	}
 
 	// BTextView::SetText() is itself implemented in terms of InsertText(),
 	// so loading an entry's existing translation must not be mistaken for a
