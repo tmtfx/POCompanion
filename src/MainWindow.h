@@ -95,12 +95,15 @@ private:
 	void _HandleSaveTranslationSettings(BMessage* message);
 	static int32 _TranslateThreadEntry(void* data);
 
+	BView* _BuildTMPanel();
 	void _RebuildRemoteTM();
 	void _RunTMSearch(const BString& sourceText);
 	static int32 _TMSearchThreadEntry(void* data);
 	void _HandleTMSearchDone(BMessage* message);
+	void _HandleTMSuggestionPreview();
 	void _HandleTMSuggestionChosen(BMessage* message);
 	void _StoreCurrentTranslationInTM(const BString& sourceText, const BString& targetText);
+	void _SeedTMFromFile();
 	void _HandleSaveTranslationMemorySettings(BMessage* message);
 
 	BString _BackupPath() const;
@@ -151,6 +154,7 @@ private:
 	BTextView* fCommentView;
 	BTextView* fTranslatorCommentView;
 	BListView* fTMListView;
+	BTextView* fTMPreviewView;
 
 	BStringView* fLineNumberView;
 	BStatusBar* fProgressBar;

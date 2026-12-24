@@ -28,7 +28,9 @@
 #include <File.h>
 #include <FindDirectory.h>
 #include <Font.h>
+#include <InterfaceDefs.h>
 #include <LayoutBuilder.h>
+#include <ListItem.h>
 #include <MenuItem.h>
 #include <Node.h>
 #include <Path.h>
@@ -159,6 +161,23 @@ public:
 		}
 	}
 
+	// Ctrl+Shift+1..9 and Ctrl+Shift+0 apply translation memory suggestion
+	// #1..#9 and #10 directly, without needing to click the suggestions
+	// list first - mirrors HaiPO's own shortcut for the same panel.
+	virtual void KeyDown(const char* bytes, int32 numBytes)
+	{
+		if (numBytes == 1 && bytes[0] >= '0' && bytes[0] <= '9') {
+			int32 mods = modifiers();
+			if ((mods & B_CONTROL_KEY) != 0 && (mods & B_SHIFT_KEY) != 0) {
+				BMessage apply(kMsgTMSuggestionChosen);
+				apply.AddInt32("index", bytes[0] == '0' ? 9 : (bytes[0] - '1'));
+				fTarget.SendMessage(&apply);
+				return;
+			}
+		}
+		BTextView::KeyDown(bytes, numBytes);
+	}
+
 	virtual void MouseDown(BPoint where)
 	{
 		BMessage* currentMessage = Window() != NULL ? Window()->CurrentMessage() : NULL;
@@ -224,6 +243,63 @@ private:
 	BMessenger fTarget;
 	bool fSuppressNotify;
 	SpellChecker* fSpellChecker;
+};
+
+
+// A translation memory suggestion row: percent match drawn in green+bold
+// at 100%, lilac otherwise, followed directly by the suggestion text (no
+// separator) - matches HaiPO's own SugjItem coloring.
+class TMSuggestionItem : public BListItem {
+public:
+	TMSuggestionItem(float percent, const BString& text)
+		:
+		BListItem(),
+		fPercent(percent),
+		fText(text)
+	{
+	}
+
+	virtual void DrawItem(BView* owner, BRect frame, bool complete)
+	{
+		if (IsSelected() || complete) {
+			owner->SetHighColor(IsSelected() ? ui_color(B_LIST_SELECTED_BACKGROUND_COLOR)
+				: ui_color(B_LIST_BACKGROUND_COLOR));
+			owner->FillRect(frame);
+		}
+
+		font_height fh;
+		be_plain_font->GetHeight(&fh);
+		float baseline = frame.bottom - fh.descent;
+
+		BFont percentFont(be_plain_font);
+		rgb_color percentColor;
+		if (fPercent >= 100.0f) {
+			percentFont.SetFace(B_BOLD_FACE);
+			percentColor = (rgb_color){ 0, 150, 0, 255 };
+		} else {
+			percentColor = (rgb_color){ 170, 20, 170, 255 };
+		}
+
+		BString percentText;
+		percentText << (int32)fPercent << "%";
+
+		owner->SetFont(&percentFont);
+		owner->SetHighColor(percentColor);
+		owner->MovePenTo(frame.left + 4, baseline);
+		owner->DrawString(percentText.String());
+
+		float percentWidth = percentFont.StringWidth(percentText.String());
+
+		rgb_color black = { 0, 0, 0, 255 };
+		owner->SetFont(be_plain_font);
+		owner->SetHighColor(black);
+		owner->MovePenTo(frame.left + 4 + percentWidth + 6, baseline);
+		owner->DrawString(fText.String());
+	}
+
+private:
+	float fPercent;
+	BString fText;
 };
 
 
@@ -552,16 +628,12 @@ MainWindow::_BuildLayout()
 	fInfoTabView->AddTab(new BScrollView("tcommentscroll", fTranslatorCommentView, 0, false, true));
 	fInfoTabView->TabAt(3)->SetLabel("Translator comment");
 
-	fTMListView = new BListView("tmlist");
-	fTMListView->SetInvocationMessage(new BMessage(kMsgTMSuggestionChosen));
-	fInfoTabView->AddTab(new BScrollView("tmscroll", fTMListView, 0, false, true));
-	fInfoTabView->TabAt(4)->SetLabel("Translation memory");
-
 	fLineNumberView = new BStringView("lineno", "");
 	fProgressBar = new BStatusBar("progress", "Translated: ");
 	fStatusView = new BStringView("status", "");
 
 	BView* translatePanel = _BuildTranslatePanel();
+	BView* tmPanel = _BuildTMPanel();
 
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
 		.Add(fMenuBar)
@@ -569,6 +641,7 @@ MainWindow::_BuildLayout()
 		.AddSplit(B_HORIZONTAL, 0.0f)
 			.Add(entryScroll, 1)
 			.AddGroup(B_VERTICAL, B_USE_SMALL_SPACING, 2)
+				.Add(tmPanel, 0)
 				.AddSplit(B_HORIZONTAL, 0.0f)
 					.Add(sourceTabs, 1)
 					.Add(translationTabs, 1)
@@ -630,6 +703,28 @@ MainWindow::_BuildTranslatePanel()
 		.End();
 
 	return fTranslatePanel;
+}
+
+
+BView*
+MainWindow::_BuildTMPanel()
+{
+	fTMListView = new BListView("tmlist");
+	fTMListView->SetSelectionMessage(new BMessage(kMsgTMSuggestionPreview));
+	fTMListView->SetInvocationMessage(new BMessage(kMsgTMSuggestionChosen));
+
+	fTMPreviewView = new BTextView("tmpreview");
+	fTMPreviewView->SetWordWrap(true);
+	fTMPreviewView->MakeEditable(false);
+
+	BView* panel = new BView("tmpanel", 0);
+	panel->SetExplicitPreferredSize(BSize(B_SIZE_UNSET, 120));
+
+	BLayoutBuilder::Group<>(panel, B_HORIZONTAL, B_USE_SMALL_SPACING)
+		.Add(new BScrollView("tmlistscroll", fTMListView, 0, false, true), 1)
+		.Add(new BScrollView("tmpreviewscroll", fTMPreviewView, 0, false, true), 1);
+
+	return panel;
 }
 
 
@@ -940,6 +1035,10 @@ MainWindow::MessageReceived(BMessage* message)
 			_HandleTMSearchDone(message);
 			break;
 
+		case kMsgTMSuggestionPreview:
+			_HandleTMSuggestionPreview();
+			break;
+
 		case kMsgTMSuggestionChosen:
 			_HandleTMSuggestionChosen(message);
 			break;
@@ -1246,6 +1345,8 @@ MainWindow::_DoOpen(const char* path)
 	fHasFile = true;
 	fCurrentEntryIndex = -1;
 	fDirty = (loadPath != BString(path));
+
+	_SeedTMFromFile();
 
 	entry_ref ref;
 	if (get_ref_for_path(path, &ref) == B_OK)
@@ -2208,6 +2309,7 @@ void
 MainWindow::_RunTMSearch(const BString& sourceText)
 {
 	fTMListView->MakeEmpty();
+	fTMPreviewView->SetText("");
 	fTMCurrentMatches.clear();
 	fTMSearchGeneration++;
 
@@ -2224,9 +2326,7 @@ MainWindow::_RunTMSearch(const BString& sourceText)
 	fLocalTM->Search(sourceText, sourceLang, targetLang, 20, matches, error);
 	for (size_t i = 0; i < matches.size(); i++) {
 		fTMCurrentMatches.push_back(matches[i]);
-		BString label;
-		label << (int32)matches[i].score << "% | " << matches[i].target;
-		fTMListView->AddItem(new BStringItem(label.String()));
+		fTMListView->AddItem(new TMSuggestionItem(matches[i].score, matches[i].target));
 	}
 
 	if (fRemoteTM != NULL) {
@@ -2310,19 +2410,34 @@ MainWindow::_HandleTMSearchDone(BMessage* message)
 		match.target = target;
 		match.score = score;
 		fTMCurrentMatches.push_back(match);
-
-		BString label;
-		label << (int32)score << "% | " << target;
-		fTMListView->AddItem(new BStringItem(label.String()));
+		fTMListView->AddItem(new TMSuggestionItem(score, target));
 	}
+}
+
+
+void
+MainWindow::_HandleTMSuggestionPreview()
+{
+	int32 index = fTMListView->CurrentSelection();
+	if (index < 0 || (size_t)index >= fTMCurrentMatches.size()) {
+		fTMPreviewView->SetText("");
+		return;
+	}
+	fTMPreviewView->SetText(fTMCurrentMatches[index].target.String());
 }
 
 
 void
 MainWindow::_HandleTMSuggestionChosen(BMessage* message)
 {
-	(void)message;
-	int32 index = fTMListView->CurrentSelection();
+	// Either a BListView double-click invocation (which carries the
+	// invoked row's "index") or a Ctrl+Shift+digit shortcut from the
+	// translation editor (which sets "index" explicitly) - fall back to
+	// the list's own current selection if neither is present.
+	int32 index = -1;
+	if (message == NULL || message->FindInt32("index", &index) != B_OK)
+		index = fTMListView->CurrentSelection();
+
 	if (index < 0 || (size_t)index >= fTMCurrentMatches.size())
 		return;
 	if (fTranslationTextViews.empty())
@@ -2334,6 +2449,9 @@ MainWindow::_HandleTMSuggestionChosen(BMessage* message)
 
 	fTranslationTextViews[activeTab]->SetText(fTMCurrentMatches[index].target.String());
 	_PullCurrentEditorTextIntoModel();
+
+	fTMListView->Select(index);
+	fTMPreviewView->SetText(fTMCurrentMatches[index].target.String());
 }
 
 
@@ -2376,6 +2494,38 @@ MainWindow::_StoreCurrentTranslationInTM(const BString& sourceText, const BStrin
 			resume_thread(thread);
 		else
 			delete task;
+	}
+}
+
+
+void
+MainWindow::_SeedTMFromFile()
+{
+	// A freshly opened file's own already-translated entries are often
+	// the single most useful source of matches for the entries still
+	// left to do (repeated UI strings, boilerplate, etc.) - without this,
+	// the local TM would stay empty until the user re-types something
+	// that was already translated before, which defeats the point for
+	// anyone opening a mostly-done file. This only touches the always-on
+	// local store (never the remote provider - bulk-firing a network
+	// write per entry on every file open would be both slow and rude to
+	// whatever server is on the other end).
+	if (!fConfig.TranslationMemoryEnabled() || fLocalTM == NULL)
+		return;
+
+	BString sourceLang = fConfig.TMSourceLanguage();
+	BString targetLang = fPoFile.MetadataValue("Language", "");
+	if (targetLang.IsEmpty())
+		return;
+
+	const std::vector<POEntry>& entries = fPoFile.Entries();
+	for (size_t i = 0; i < entries.size(); i++) {
+		const POEntry& entry = entries[i];
+		if (entry.obsolete || entry.HasPlural() || entry.IsFuzzy() || !entry.IsTranslated())
+			continue;
+
+		BString error;
+		fLocalTM->Store(entry.msgid, entry.msgstr[0], sourceLang, targetLang, error);
 	}
 }
 

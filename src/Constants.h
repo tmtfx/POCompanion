@@ -97,9 +97,10 @@ enum {
 	kMsgSaveTranslationSettings = 'stSv',
 	kMsgSaveTranslationMemorySettings = 'tmSv',
 
-	// Translation memory suggestions (info tab)
+	// Translation memory suggestions panel
 	kMsgTMSearchDone = 'tmSd',
 	kMsgTMSuggestionChosen = 'tmSc',
+	kMsgTMSuggestionPreview = 'tmSp',
 
 	// Translation panel (View menu's hidden "Translate" strip, Ctrl+Shift+T)
 	kMsgToggleTranslatePanel = 'tTgl',
