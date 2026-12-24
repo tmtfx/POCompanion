@@ -1545,7 +1545,10 @@ MainWindow::_Save(bool saveAs, const char* newPath)
 		fPoFile.SetMetadataValue("Language-Team", team.String());
 	}
 	fPoFile.SetMetadataValue("PO-Revision-Date", POFile::CurrentPoTimestamp().String());
-	fPoFile.SetMetadataValue("X-Generator", kAppName);
+
+	BString editorVersion(kAppName);
+	editorVersion << " " << kAppVersion;
+	fPoFile.SetMetadataValue("X-Editor", editorVersion.String());
 
 	BString err;
 	status_t result = fPoFile.Save(targetPath.String(), err);

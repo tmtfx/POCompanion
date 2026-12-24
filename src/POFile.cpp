@@ -711,6 +711,10 @@ POFile::ResetTranslationsForLanguage(const BString& language, int32 nplurals,
 	SetMetadataValue("Content-Type", contentType.String());
 	SetMetadataValue("PO-Revision-Date", CurrentPoTimestamp().String());
 
+	BString generator(kAppName);
+	generator << " " << kAppVersion;
+	SetMetadataValue("X-Generator", generator.String());
+
 	for (size_t i = 0; i < fEntries.size(); i++) {
 		POEntry& entry = fEntries[i];
 		int32 count = entry.HasPlural() ? nplurals : 1;
