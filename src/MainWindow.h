@@ -12,6 +12,7 @@
 #include <StatusBar.h>
 #include <StringView.h>
 #include <MessageRunner.h>
+#include <MessageFilter.h>
 #include <TextControl.h>
 #include <Button.h>
 #include <ListView.h>
@@ -103,6 +104,8 @@ private:
 	void _HandleTMSuggestionPreview();
 	void _HandleTMSuggestionChosen(BMessage* message);
 	void _HandleTMDeleteSuggestion(BMessage* message);
+	static filter_result _TMSuggestionShortcutFilter(BMessage* message, BHandler** target,
+		BMessageFilter* filter);
 	void _StoreCurrentTranslationInTM(const BString& sourceText, const BString& targetText);
 	void _SeedTMFromFile();
 	void _HandleSaveTranslationMemorySettings(BMessage* message);

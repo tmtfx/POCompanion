@@ -161,23 +161,6 @@ public:
 		}
 	}
 
-	// Ctrl+Shift+1..9 and Ctrl+Shift+0 apply translation memory suggestion
-	// #1..#9 and #10 directly, without needing to click the suggestions
-	// list first - mirrors HaiPO's own shortcut for the same panel.
-	virtual void KeyDown(const char* bytes, int32 numBytes)
-	{
-		if (numBytes == 1 && bytes[0] >= '0' && bytes[0] <= '9') {
-			int32 mods = modifiers();
-			if ((mods & B_CONTROL_KEY) != 0 && (mods & B_SHIFT_KEY) != 0) {
-				BMessage apply(kMsgTMSuggestionChosen);
-				apply.AddInt32("index", bytes[0] == '0' ? 9 : (bytes[0] - '1'));
-				fTarget.SendMessage(&apply);
-				return;
-			}
-		}
-		BTextView::KeyDown(bytes, numBytes);
-	}
-
 	virtual void MouseDown(BPoint where)
 	{
 		BMessage* currentMessage = Window() != NULL ? Window()->CurrentMessage() : NULL;
@@ -508,7 +491,62 @@ MainWindow::MainWindow()
 	_UpdateMenuChecks();
 	_RebuildSortMenu();
 
+	// Alt+Shift+1/2/3 apply translation memory suggestion #1/#2/#3 no
+	// matter which view currently has focus (Ctrl+Shift+digit was tried
+	// first, but logging showed this keyboard never reports B_CONTROL_KEY
+	// set together with the digit key - Alt/B_COMMAND_KEY is what every
+	// other shortcut in this app already uses reliably). This can't be
+	// done with AddShortcut(): it matches on the already-keymap-translated
+	// character ("bytes"), and Shift+1 produces '!' (not '1') on pretty
+	// much every keyboard layout - so a filter checking the physical key
+	// code ("key", layout-independent) plus the raw modifier bits is the
+	// only way to get a Shift+digit combo that survives contact with a
+	// real keyboard.
+	AddCommonFilter(new BMessageFilter(B_KEY_DOWN, _TMSuggestionShortcutFilter));
+
 	fPulseRunner = new BMessageRunner(BMessenger(this), new BMessage('ptck'), 1000000);
+}
+
+
+// Physical key codes for the '1'/'2'/'3' row (see e.g.
+// src/data/keymaps/US.keymap in Haiku's source: "Key 0x12 = '1' '!' ...",
+// 0x13 = '2', 0x14 = '3') - the same physical position across virtually
+// every layout, unlike the character those keys actually produce once
+// Shift is factored in.
+static const int32 kTMSuggestionKeyCodes[3] = { 0x12, 0x13, 0x14 };
+
+
+filter_result
+MainWindow::_TMSuggestionShortcutFilter(BMessage* message, BHandler** target,
+	BMessageFilter* filter)
+{
+	(void)target;
+
+	if (message->what != B_KEY_DOWN)
+		return B_DISPATCH_MESSAGE;
+
+	int32 mods = 0;
+	message->FindInt32("modifiers", &mods);
+	int32 rawKey = 0;
+	message->FindInt32("key", &rawKey);
+
+	// Alt+Shift (B_COMMAND_KEY is Haiku's "Alt", the modifier every other
+	// shortcut in this app already relies on and that's confirmed reliable
+	// on this hardware) - plain Ctrl+Shift+digit turned out to not even
+	// reach the app with Control set, on this keyboard.
+	if ((mods & (B_COMMAND_KEY | B_SHIFT_KEY)) != (B_COMMAND_KEY | B_SHIFT_KEY))
+		return B_DISPATCH_MESSAGE;
+
+	for (int32 i = 0; i < 3; i++) {
+		if (rawKey == kTMSuggestionKeyCodes[i]) {
+			BMessage apply(kMsgTMSuggestionChosen);
+			apply.AddInt32("index", i);
+			filter->Looper()->PostMessage(&apply);
+			return B_SKIP_MESSAGE;
+		}
+	}
+
+	return B_DISPATCH_MESSAGE;
 }
 
 
