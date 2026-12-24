@@ -3,6 +3,8 @@
 
 #include <Button.h>
 #include <LayoutBuilder.h>
+#include <ScrollView.h>
+#include <StringView.h>
 
 static const uint32 kMsgDoFind = 'frF2';
 static const uint32 kMsgDoReplace = 'frR2';
@@ -11,15 +13,18 @@ static const uint32 kMsgFindReply = 'fnrs';
 
 FindReplaceWindow::FindReplaceWindow(bool allowReplace, BMessenger target)
 	:
-	BWindow(BRect(0, 0, 380, allowReplace ? 170 : 130),
+	BWindow(BRect(0, 0, 380, allowReplace ? 300 : 210),
 		allowReplace ? "Find/Replace in translation" : "Find in source", B_FLOATING_WINDOW,
 		B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS),
 	fTarget(target),
 	fAllowReplace(allowReplace),
-	fReplaceControl(NULL)
+	fReplaceView(NULL)
 {
-	fQueryControl = new BTextControl("query", "Find:", "", new BMessage(kMsgDoFind));
-	fQueryControl->SetDivider(60);
+	// Plain BTextView rather than BTextControl - a query/replacement can
+	// legitimately contain a newline (PO msgid/msgstr text often does),
+	// which a single-line BTextControl can't hold or search for at all.
+	fQueryView = new BTextView("query");
+	fQueryView->SetWordWrap(true);
 
 	fCaseSensitiveBox = new BCheckBox("casesensitive", "Case-sensitive", NULL);
 
@@ -30,12 +35,14 @@ FindReplaceWindow::FindReplaceWindow(bool allowReplace, BMessenger target)
 
 	BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_SMALL_SPACING);
 	layout.SetInsets(B_USE_WINDOW_SPACING);
-	layout.Add(fQueryControl);
+	layout.Add(new BStringView("querylabel", "Find:"));
+	layout.Add(new BScrollView("queryscroll", fQueryView, 0, false, true), 1);
 
 	if (allowReplace) {
-		fReplaceControl = new BTextControl("replace", "Replace with:", "", NULL);
-		fReplaceControl->SetDivider(60);
-		layout.Add(fReplaceControl);
+		fReplaceView = new BTextView("replace");
+		fReplaceView->SetWordWrap(true);
+		layout.Add(new BStringView("replacelabel", "Replace with:"));
+		layout.Add(new BScrollView("replacescroll", fReplaceView, 0, false, true), 1);
 	}
 
 	layout.Add(fCaseSensitiveBox);
@@ -56,9 +63,9 @@ void
 FindReplaceWindow::_SendFind(uint32 what)
 {
 	BMessage msg(what);
-	msg.AddString("query", fQueryControl->Text());
-	if (fReplaceControl != NULL)
-		msg.AddString("replacement", fReplaceControl->Text());
+	msg.AddString("query", fQueryView->Text());
+	if (fReplaceView != NULL)
+		msg.AddString("replacement", fReplaceView->Text());
 	msg.AddBool("caseSensitive", fCaseSensitiveBox->Value() == B_CONTROL_ON);
 	msg.AddBool("searchSource", !fAllowReplace);
 	msg.AddMessenger("replyTo", BMessenger(this));

@@ -3,7 +3,7 @@
 
 #include <Window.h>
 #include <Messenger.h>
-#include <TextControl.h>
+#include <TextView.h>
 #include <CheckBox.h>
 #include <StringView.h>
 
@@ -18,8 +18,8 @@ private:
 
 	BMessenger fTarget;
 	bool fAllowReplace;
-	BTextControl* fQueryControl;
-	BTextControl* fReplaceControl;
+	BTextView* fQueryView;
+	BTextView* fReplaceView;
 	BCheckBox* fCaseSensitiveBox;
 	BStringView* fStatusView;
 };
