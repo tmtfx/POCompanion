@@ -68,6 +68,7 @@ private:
 		const BString& text);
 
 	void _GoToEntry(int32 delta);
+	int32 _VisibleEntryCount() const;
 	void _GoToNextNeedingWork();
 	void _ToggleFuzzy();
 	void _CopyFromSource();

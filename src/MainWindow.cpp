@@ -438,7 +438,6 @@ TMDeleteThreadEntry(void* data)
 
 static const float kTranslatePanelHeight = 130.0f;
 static const int32 kTranslateAnimSteps = 10;
-static const int32 kPageJumpDistance = 10;
 
 
 MainWindow::MainWindow()
@@ -999,11 +998,11 @@ MainWindow::MessageReceived(BMessage* message)
 			break;
 
 		case kMsgPageUpEntry:
-			_GoToEntry(-kPageJumpDistance);
+			_GoToEntry(-_VisibleEntryCount());
 			break;
 
 		case kMsgPageDownEntry:
-			_GoToEntry(kPageJumpDistance);
+			_GoToEntry(_VisibleEntryCount());
 			break;
 
 		case kMsgPoProperties:
@@ -1939,6 +1938,31 @@ MainWindow::_GoToEntry(int32 delta)
 		fEntryList->Select(newRow);
 		fEntryList->ScrollToSelection();
 	}
+}
+
+
+int32
+MainWindow::_VisibleEntryCount() const
+{
+	int32 count = fEntryList->CountItems();
+	if (count == 0)
+		return 1;
+
+	// Page size tracks however many rows actually fit in the list right
+	// now (so it scales with window size / font size), rather than a
+	// constant - found via the items under the view's top and bottom
+	// edges, not by assuming a fixed row height.
+	int32 topIndex = fEntryList->IndexOf(BPoint(2, 2));
+	if (topIndex < 0)
+		topIndex = 0;
+
+	float bottom = fEntryList->Bounds().Height() - 2;
+	int32 bottomIndex = fEntryList->IndexOf(BPoint(2, bottom));
+	if (bottomIndex < 0)
+		bottomIndex = count - 1;
+
+	int32 visible = bottomIndex - topIndex + 1;
+	return visible > 0 ? visible : 1;
 }
 
 
