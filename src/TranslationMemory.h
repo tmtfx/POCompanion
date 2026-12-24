@@ -34,6 +34,11 @@ public:
 	// file itself).
 	virtual bool Store(const BString& sourceText, const BString& targetText,
 		const BString& sourceLang, const BString& targetLang, BString& outError) = 0;
+
+	// Removes a unit by its source text. As with Store(), a remote
+	// provider may not support this (return false with a clear outError).
+	virtual bool Delete(const BString& sourceText, const BString& sourceLang,
+		const BString& targetLang, BString& outError) = 0;
 };
 
 #endif // POCOMPANION_TRANSLATIONMEMORY_H

@@ -102,6 +102,7 @@ private:
 	void _HandleTMSearchDone(BMessage* message);
 	void _HandleTMSuggestionPreview();
 	void _HandleTMSuggestionChosen(BMessage* message);
+	void _HandleTMDeleteSuggestion(BMessage* message);
 	void _StoreCurrentTranslationInTM(const BString& sourceText, const BString& targetText);
 	void _SeedTMFromFile();
 	void _HandleSaveTranslationMemorySettings(BMessage* message);

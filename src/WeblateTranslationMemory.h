@@ -22,6 +22,8 @@ public:
 		BString& outError);
 	virtual bool Store(const BString& sourceText, const BString& targetText,
 		const BString& sourceLang, const BString& targetLang, BString& outError);
+	virtual bool Delete(const BString& sourceText, const BString& sourceLang,
+		const BString& targetLang, BString& outError);
 
 private:
 	BString fServerUrl;

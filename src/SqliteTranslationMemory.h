@@ -29,6 +29,8 @@ public:
 		BString& outError);
 	virtual bool Store(const BString& sourceText, const BString& targetText,
 		const BString& sourceLang, const BString& targetLang, BString& outError);
+	virtual bool Delete(const BString& sourceText, const BString& sourceLang,
+		const BString& targetLang, BString& outError);
 
 	// Direct TMX 1.4 interchange against the on-disk store for a language
 	// pair - used by the "Import/Export TMX" settings actions.

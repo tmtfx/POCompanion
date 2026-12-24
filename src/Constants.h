@@ -101,6 +101,7 @@ enum {
 	kMsgTMSearchDone = 'tmSd',
 	kMsgTMSuggestionChosen = 'tmSc',
 	kMsgTMSuggestionPreview = 'tmSp',
+	kMsgTMDeleteSuggestion = 'tmDl',
 
 	// Translation panel (View menu's hidden "Translate" strip, Ctrl+Shift+T)
 	kMsgToggleTranslatePanel = 'tTgl',

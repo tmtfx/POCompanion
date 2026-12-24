@@ -110,3 +110,16 @@ WeblateTranslationMemory::Store(const BString& sourceText, const BString& target
 		"Weblate itself.";
 	return false;
 }
+
+
+bool
+WeblateTranslationMemory::Delete(const BString& sourceText, const BString& sourceLang,
+	const BString& targetLang, BString& outError)
+{
+	(void)sourceText;
+	(void)sourceLang;
+	(void)targetLang;
+	outError = "Weblate doesn't expose a documented endpoint for deleting a translation memory "
+		"entry remotely - remove it from Weblate's own memory management UI instead.";
+	return false;
+}

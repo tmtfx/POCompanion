@@ -246,6 +246,32 @@ private:
 };
 
 
+// Pressing Del/Canc while the suggestions list has focus removes the
+// selected suggestion from the translation memory (see
+// MainWindow::_HandleTMDeleteSuggestion()).
+class TMSuggestionsListView : public BListView {
+public:
+	TMSuggestionsListView(const char* name, BMessenger target)
+		:
+		BListView(name, B_SINGLE_SELECTION_LIST),
+		fTarget(target)
+	{
+	}
+
+	virtual void KeyDown(const char* bytes, int32 numBytes)
+	{
+		if (numBytes == 1 && bytes[0] == B_DELETE) {
+			fTarget.SendMessage(kMsgTMDeleteSuggestion);
+			return;
+		}
+		BListView::KeyDown(bytes, numBytes);
+	}
+
+private:
+	BMessenger fTarget;
+};
+
+
 // A translation memory suggestion row: percent match drawn in green+bold
 // at 100%, lilac otherwise, followed directly by the suggestion text (no
 // separator) - matches HaiPO's own SugjItem coloring.
@@ -384,6 +410,41 @@ TMStoreThreadEntry(void* data)
 		BString error;
 		provider->Store(task->sourceText, task->targetText, task->sourceLang, task->targetLang,
 			error);
+		delete provider;
+	}
+
+	delete task;
+	return 0;
+}
+
+
+// Same fire-and-forget reasoning as TMStoreTask - today both providers'
+// Delete() just return false immediately (no segment id tracked for
+// Crowdin, no endpoint at all for Weblate), so this thread is cheap, but
+// wiring it keeps MainWindow unchanged once that gets filled in later.
+struct TMDeleteTask {
+	BString providerId;
+	BString providerServer, providerToken, providerTmIds, providerWriteTmId;
+	BString sourceText, sourceLang, targetLang;
+};
+
+
+static int32
+TMDeleteThreadEntry(void* data)
+{
+	TMDeleteTask* task = (TMDeleteTask*)data;
+
+	TranslationMemory* provider = NULL;
+	if (task->providerId == "weblate")
+		provider = new WeblateTranslationMemory(task->providerServer, task->providerToken);
+	else if (task->providerId == "crowdin") {
+		provider = new CrowdinTranslationMemory(task->providerToken, task->providerTmIds,
+			task->providerWriteTmId);
+	}
+
+	if (provider != NULL) {
+		BString error;
+		provider->Delete(task->sourceText, task->sourceLang, task->targetLang, error);
 		delete provider;
 	}
 
@@ -709,7 +770,7 @@ MainWindow::_BuildTranslatePanel()
 BView*
 MainWindow::_BuildTMPanel()
 {
-	fTMListView = new BListView("tmlist");
+	fTMListView = new TMSuggestionsListView("tmlist", BMessenger(this));
 	fTMListView->SetSelectionMessage(new BMessage(kMsgTMSuggestionPreview));
 	fTMListView->SetInvocationMessage(new BMessage(kMsgTMSuggestionChosen));
 
@@ -1041,6 +1102,10 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case kMsgTMSuggestionChosen:
 			_HandleTMSuggestionChosen(message);
+			break;
+
+		case kMsgTMDeleteSuggestion:
+			_HandleTMDeleteSuggestion(message);
 			break;
 
 		case kMsgSaveProfile:
@@ -2495,6 +2560,54 @@ MainWindow::_StoreCurrentTranslationInTM(const BString& sourceText, const BStrin
 		else
 			delete task;
 	}
+}
+
+
+void
+MainWindow::_HandleTMDeleteSuggestion(BMessage* message)
+{
+	int32 index = -1;
+	if (message == NULL || message->FindInt32("index", &index) != B_OK)
+		index = fTMListView->CurrentSelection();
+	if (index < 0 || (size_t)index >= fTMCurrentMatches.size())
+		return;
+
+	TMMatch match = fTMCurrentMatches[index];
+	BString sourceLang = fConfig.TMSourceLanguage();
+	BString targetLang = fPoFile.MetadataValue("Language", "");
+
+	if (fLocalTM != NULL && !targetLang.IsEmpty()) {
+		BString error;
+		fLocalTM->Delete(match.source, sourceLang, targetLang, error);
+	}
+
+	if (fRemoteTM != NULL && !targetLang.IsEmpty()) {
+		BString providerId = fConfig.TMProviderId();
+
+		TMDeleteTask* task = new TMDeleteTask();
+		task->providerId = providerId;
+		task->sourceText = match.source;
+		task->sourceLang = sourceLang;
+		task->targetLang = targetLang;
+		if (providerId == "weblate") {
+			task->providerServer = fConfig.TMProviderSetting("weblate", "server", "");
+			task->providerToken = fConfig.TMProviderSetting("weblate", "token", "");
+		} else if (providerId == "crowdin") {
+			task->providerToken = fConfig.TMProviderSetting("crowdin", "token", "");
+			task->providerWriteTmId = fConfig.TMProviderSetting("crowdin", "writetmid", "");
+		}
+
+		thread_id thread = spawn_thread(TMDeleteThreadEntry, "pocompanion-tmdelete",
+			B_LOW_PRIORITY, task);
+		if (thread >= 0)
+			resume_thread(thread);
+		else
+			delete task;
+	}
+
+	delete fTMListView->RemoveItem(index);
+	fTMCurrentMatches.erase(fTMCurrentMatches.begin() + index);
+	fTMPreviewView->SetText("");
 }
 
 

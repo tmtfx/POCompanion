@@ -269,6 +269,39 @@ SqliteTranslationMemory::Store(const BString& sourceText, const BString& targetT
 }
 
 
+bool
+SqliteTranslationMemory::Delete(const BString& sourceText, const BString& sourceLang,
+	const BString& targetLang, BString& outError)
+{
+	sqlite3* db = _OpenFor(sourceLang, targetLang, outError);
+	if (db == NULL)
+		return false;
+
+	const char* sql =
+		"DELETE FROM translation_units WHERE source = ?1 AND source_lang = ?2 "
+		"AND target_lang = ?3;";
+
+	sqlite3_stmt* stmt = NULL;
+	if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+		outError = "Translation memory delete failed: ";
+		outError << sqlite3_errmsg(db);
+		return false;
+	}
+
+	sqlite3_bind_text(stmt, 1, sourceText.String(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 2, sourceLang.String(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 3, targetLang.String(), -1, SQLITE_TRANSIENT);
+
+	bool ok = sqlite3_step(stmt) == SQLITE_DONE;
+	if (!ok) {
+		outError = "Translation memory delete failed: ";
+		outError << sqlite3_errmsg(db);
+	}
+	sqlite3_finalize(stmt);
+	return ok;
+}
+
+
 // ---------------------------------------------------------------------
 // TMX 1.4 import/export. Export only ever writes the small, well-formed
 // subset we produce ourselves, so it needs no real XML writer. Import

@@ -122,3 +122,21 @@ CrowdinTranslationMemory::Store(const BString& sourceText, const BString& target
 
 	return true;
 }
+
+
+bool
+CrowdinTranslationMemory::Delete(const BString& sourceText, const BString& sourceLang,
+	const BString& targetLang, BString& outError)
+{
+	(void)sourceText;
+	(void)sourceLang;
+	(void)targetLang;
+	// Crowdin's segment-delete endpoint (DELETE /api/v2/tms/{tmId}/segments/{segmentId})
+	// addresses a segment by its numeric id, which the concordance search
+	// response isn't currently parsed for - without it there's no safe
+	// way to know *which* remote segment to remove. Flagging this clearly
+	// rather than guessing at a different endpoint shape.
+	outError = "Deleting from Crowdin's TM isn't supported yet - it requires tracking the "
+		"segment id from search results, remove it in Crowdin directly for now.";
+	return false;
+}
