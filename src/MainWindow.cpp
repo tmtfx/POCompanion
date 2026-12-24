@@ -998,12 +998,18 @@ MainWindow::MessageReceived(BMessage* message)
 			break;
 
 		case kMsgPageUpEntry:
-			_GoToEntry(-_VisibleEntryCount());
+		{
+			int32 visible = _VisibleEntryCount();
+			_GoToEntry(-(visible > 0 ? visible - 1 : visible));
 			break;
+		}
 
 		case kMsgPageDownEntry:
-			_GoToEntry(_VisibleEntryCount());
+		{
+			int32 visible = _VisibleEntryCount();
+			_GoToEntry(visible > 0 ? visible - 1 : visible);
 			break;
+		}
 
 		case kMsgPoProperties:
 			_ShowPoProperties();
