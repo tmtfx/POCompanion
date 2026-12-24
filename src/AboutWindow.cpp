@@ -4,6 +4,7 @@
 #include <Button.h>
 #include <Font.h>
 #include <LayoutBuilder.h>
+#include <ScrollView.h>
 #include <StringView.h>
 #include <TextView.h>
 
@@ -12,8 +13,9 @@ static const uint32 kMsgCloseAboutWindow = 'abCl';
 
 AboutWindow::AboutWindow()
 	:
-	BWindow(BRect(0, 0, 420, 320), "About POCompanion", B_MODAL_WINDOW,
-		B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS)
+	BWindow(BRect(0, 0, 460, 400), "About POCompanion", B_MODAL_WINDOW,
+		B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_CLOSE_ON_ESCAPE
+			| B_AUTO_UPDATE_SIZE_LIMITS)
 {
 	BStringView* title = new BStringView("title", kAppName);
 	BFont titleFont(be_bold_font);
@@ -42,9 +44,7 @@ AboutWindow::AboutWindow()
 		.SetInsets(B_USE_WINDOW_SPACING)
 		.Add(title)
 		.Add(subtitle)
-		.AddGlue()
-		.Add(body)
-		.AddGlue()
+		.Add(new BScrollView("bodyscroll", body, 0, false, true), 1)
 		.AddGroup(B_HORIZONTAL)
 			.AddGlue()
 			.Add(closeButton)
