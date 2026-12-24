@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editing translations - POCompanion Help</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Editing translations</h1>
+
+<h2>Entry states</h2>
+<p>Every entry is in one of four states, shown by color in the entry list:</p>
+<ul>
+	<li><strong>Untranslated</strong> - no translation yet.</li>
+	<li><strong>Translated</strong> - every <code>msgstr</code> (or
+		<code>msgstr[n]</code> for plurals) is filled in.</li>
+	<li><strong>Fuzzy</strong> - marked as needing review, usually because
+		<code>msgmerge</code> matched it to a similar but not identical
+		source string.</li>
+	<li><strong>Obsolete</strong> - no longer present in the source code,
+		kept around (commented out, <code>#~</code>) in case it's useful
+		again.</li>
+</ul>
+
+<p><strong>View</strong> menu checkboxes (Fuzzy/Untranslated/Translated/
+Obsolete) filter which states are shown in the list. <strong>View &gt;
+Sort</strong> additionally lets you reorder entries by state - click it to
+enable sorting, then use the &#9650;/&#9660; buttons in its submenu to
+reorder the four states (e.g. untranslated first, obsolete last).</p>
+
+<h2>Navigating entries</h2>
+<p><kbd>Alt</kbd>+<kbd>&uarr;</kbd>/<kbd>&darr;</kbd> move to the previous/
+next entry; <kbd>Alt</kbd>+<kbd>Page Up</kbd>/<kbd>Page Down</kbd> jump by
+roughly a screenful at a time (scaling with how many rows actually fit in
+the list). <strong>Translation &gt; Done, go to next needing work</strong>
+(<kbd>Alt</kbd>+<kbd>Enter</kbd>) saves the current entry and jumps to the
+next untranslated or fuzzy one. Selecting any entry - by any of these, or
+by clicking - automatically focuses the translation editor so you can start
+typing immediately.</p>
+
+<h2>Plurals</h2>
+<p>Entries with a <code>msgid_plural</code> get one <code>msgstr[n]</code>
+tab per plural form the target language needs (one for most European
+languages' singular/plural, but some languages need three or more - the
+exact count and rule come from <code>data/plural_forms.txt</code>). Fill in
+every tab for the entry to count as translated.</p>
+
+<h2>Fuzzy entries</h2>
+<p><strong>Translation &gt; Mark/unmark fuzzy</strong>
+(<kbd>Alt</kbd>+<kbd>B</kbd>) toggles the fuzzy flag by hand. Editing a
+fuzzy entry's translation automatically clears the flag (and the
+previous-source block that came with it) - gettext only needs a translator
+to actually look at it, not manually clear a checkbox.</p>
+
+<h2>Copying and comments</h2>
+<p><strong>Translation &gt; Copy from source</strong>
+(<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>) copies the source text into
+the translation - a starting point for a string that's already correct
+untranslated (like a product name), or just to edit in place rather than
+typing from scratch. <strong>Translation &gt; Edit translator comment&hellip;</strong>
+opens a small editor for your own notes on the entry (the <code>#</code>
+comment lines, separate from the extracted <code>#.</code> comments that
+come from the source code).</p>
+
+<h2>Find and replace</h2>
+<p><strong>Translation &gt; Find in source&hellip;</strong>
+(<kbd>Alt</kbd>+<kbd>F</kbd>) searches <code>msgid</code> text.
+<strong>Translation &gt; Find/Replace in translation&hellip;</strong>
+(<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>) searches and replaces in
+<code>msgstr</code> text. Both wrap around and are case-sensitive.</p>
+
+<p class="back"><a href="index.html">&larr; Back to help index</a></p>
+
+</body>
+</html>

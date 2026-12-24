@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Getting started - POCompanion Help</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Getting started</h1>
+
+<h2>Opening a file</h2>
+<p>Use <strong>File &gt; Open&hellip;</strong> (<kbd>Alt</kbd>+<kbd>O</kbd>) to
+open an existing <code>.po</code> file, or drag and drop a <code>.po</code>/
+<code>.pot</code> file onto the window. <strong>File &gt; Open Recent</strong>
+lists the documents you've opened before.</p>
+
+<p>Opening a <code>.pot</code> template instead of a <code>.po</code> file
+brings up a chooser to pick the target language and charset - POCompanion
+then generates a fresh, empty <code>.po</code> for that language, using
+<code>data/plural_forms.txt</code> to work out the plural rule (singular/
+plural, or however many forms the target language actually needs).</p>
+
+<h2>The main window</h2>
+<p>The window is split into:</p>
+<ul>
+	<li>The <strong>entry list</strong> on the left, colored by state
+		(untranslated, translated, fuzzy, obsolete).</li>
+	<li>The <strong>translation memory panel</strong> above the editors,
+		showing fuzzy matches for the current entry - see
+		<a href="translation-memory.html">Translation memory</a>.</li>
+	<li>The <strong>source</strong> (<code>msgid</code>) and
+		<strong>translation</strong> (<code>msgstr</code>) editors, side by
+		side. Plural entries get one tab per plural form.</li>
+	<li>An <strong>info area</strong> below with the previous (pre-merge)
+		source, context/occurrences, comments and the translator's own
+		comment.</li>
+	<li>A <strong>status bar</strong> showing the percentage translated.</li>
+</ul>
+
+<h2>Saving</h2>
+<p><strong>File &gt; Save</strong> (<kbd>Alt</kbd>+<kbd>S</kbd>) writes the
+file back out, updating the <code>Last-Translator</code>,
+<code>PO-Revision-Date</code> and similar header fields automatically.
+POCompanion also keeps a <code>.temp.po</code> backup next to the file as
+you work, removed again once you save cleanly - if the application or the
+system ever stops unexpectedly, reopening the file offers to resume from
+that backup.</p>
+
+<p>Saving (and opening) also runs <code>msgfmt -c</code> in the background
+to validate the file, and can optionally compile a <code>.mo</code> file
+too (see <a href="metadata-settings.html">General settings</a>).</p>
+
+<p class="back"><a href="index.html">&larr; Back to help index</a></p>
+
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Metadata &amp; settings - POCompanion Help</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Metadata &amp; settings</h1>
+
+<h2>PO properties and header</h2>
+<p><strong>Translation &gt; PO properties&hellip;</strong> edits the raw
+<code>Key: Value</code> metadata lines of the PO header (language, charset,
+plural forms expression, and so on). <strong>Translation &gt; PO
+header&hellip;</strong> edits the free-form comment block above that
+metadata, where translators traditionally note the project name,
+copyright, and translation team.</p>
+
+<h2>Translator profile</h2>
+<p><strong>Settings &gt; Translator profile&hellip;</strong> stores your
+name, email, team name/email and the languages you translate into. This
+is what gets written into a file's <code>Last-Translator</code> and
+<code>Language-Team</code> header fields on save, and is asked for once
+on first run if it isn't set yet.</p>
+
+<h2>General settings</h2>
+<p><strong>Settings &gt; General&hellip;</strong> covers:</p>
+<ul>
+	<li>Whether to check the file's MIME type / <code>Language</code>
+		header match what's expected on open.</li>
+	<li>Whether to compile a <code>.mo</code> file automatically every
+		time you save (<strong>Translation &gt; Compile .mo file</strong>
+		does the same on demand, via the system's <code>msgfmt</code>).</li>
+	<li>The modifier key behavior used for keyboard shortcuts.</li>
+</ul>
+
+<h2>Generating a .po from a .pot</h2>
+<p>Opening a <code>.pot</code> template brings up a small chooser for the
+target language and charset, then generates a matching empty
+<code>.po</code> - see
+<a href="getting-started.html">Getting started</a> for the full flow.</p>
+
+<p class="back"><a href="index.html">&larr; Back to help index</a></p>
+
+</body>
+</html>

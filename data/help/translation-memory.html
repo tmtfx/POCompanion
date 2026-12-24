@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Translation memory - POCompanion Help</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Translation memory</h1>
+
+<p>Translation memory (TM) remembers source/target pairs you've already
+translated and suggests them again whenever a similar string comes up -
+useful for repeated UI strings, boilerplate, or just not retyping something
+you've already translated correctly elsewhere.</p>
+
+<h2>Turning it on</h2>
+<p>Open <strong>Settings &gt; Translation memory&hellip;</strong>, enable
+"Use translation memory", and set the source language code (the target
+language is read automatically from the open file's <code>Language</code>
+header). Everything else on this page is optional.</p>
+
+<h2>The suggestions panel</h2>
+<p>Above the source/translation editors, selecting an entry shows any
+matches found for it: a percentage match score (green and bold at 100%,
+lilac otherwise) followed by the suggested text, with a preview of the
+full suggestion on the right once you click one.</p>
+
+<ul>
+	<li><strong>Double-click</strong> a suggestion to apply it to the
+		translation editor.</li>
+	<li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd>
+		apply suggestion #1/#2/#3 directly, from anywhere in the window -
+		no need to click into the list first.</li>
+	<li>With the suggestions list focused, <kbd>Del</kbd> removes the
+		selected suggestion from the translation memory entirely (local
+		and, where supported, remote - see below).</li>
+</ul>
+
+<h2>Where it comes from</h2>
+<p>The local translation memory is a small SQLite database (one per
+source/target language pair), stored alongside POCompanion's settings.
+It's seeded automatically: opening a file feeds every already-translated,
+non-fuzzy entry into it, and every translation you commit while working
+gets added too - so the longer you work on a project, the more useful the
+suggestions get.</p>
+
+<h2>TMX import/export</h2>
+<p>TMX is the standard interchange format most translation tools (OmegaT,
+memoQ, Weblate's own export, etc.) use for translation memories.
+<strong>Settings &gt; Translation memory&hellip;</strong> has "Export
+TMX&hellip;" and "Import TMX&hellip;" buttons to move memory data in and
+out of POCompanion's own store.</p>
+
+<h2>Remote providers</h2>
+<p>Alongside the local store, one remote provider can be configured to
+supplement it:</p>
+<ul>
+	<li><strong>Weblate</strong> - looks up matches from a Weblate
+		instance's own memory (read-only: Weblate doesn't expose a way
+		to add entries to it directly over its API).</li>
+	<li><strong>Crowdin</strong> - full read/write support against a
+		Crowdin translation memory you own.</li>
+</ul>
+<p>Both need a server/account and an API token, entered in the same
+settings window. There's also a one-off "Download &amp; import" action
+for <strong>Pontoon</strong> (Mozilla's localization tool): it has no
+live search API for outside tools, but does publish a per-locale TMX
+dump that can be imported in bulk.</p>
+
+<p class="back"><a href="index.html">&larr; Back to help index</a></p>
+
+</body>
+</html>

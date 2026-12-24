@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Translation assistant - POCompanion Help</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Translation assistant</h1>
+
+<p>The translation assistant is a sliding panel that calls out to a machine
+translation engine to help with a string, without forcing you to leave the
+editor. Toggle it with <strong>Translation &gt; Translation assistant</strong>
+(<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>).</p>
+
+<p>Opening it pre-fills the source field from whatever text is currently
+selected (or the whole source string, if nothing is selected). Pick the
+source/target language codes, press "Translate&hellip;", and the result
+appears on the right - copy whatever's useful into the real translation
+editor by hand.</p>
+
+<h2>Engines</h2>
+<p>The assistant is built around a modular engine interface - new engines
+can be added later without changing how the panel itself works. Right now
+there is one: <strong>LibreTranslate</strong>, a free, open-source
+translation engine meant to be self-hosted (e.g. via its Docker image or
+<code>pip install libretranslate</code>) - no usage limits, no account
+needed, no data sent to a third party you don't control.</p>
+
+<p>Configure which server to talk to (and an API key, only needed for
+public instances that require one) in <strong>Settings &gt;
+Translation&hellip;</strong>.</p>
+
+<p class="back"><a href="index.html">&larr; Back to help index</a></p>
+
+</body>
+</html>
