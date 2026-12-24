@@ -22,6 +22,13 @@ AboutWindow::AboutWindow()
 	titleFont.SetSize(titleFont.Size() * 1.6f);
 	title->SetFont(&titleFont);
 
+	BString versionText("Version ");
+	versionText << kAppVersion;
+	BStringView* version = new BStringView("version", versionText.String());
+	BFont versionFont(be_plain_font);
+	versionFont.SetSize(versionFont.Size() * 0.85f);
+	version->SetFont(&versionFont);
+
 	BStringView* subtitle = new BStringView("subtitle",
 		"A native C++ PO/POT editor for Haiku");
 
@@ -46,6 +53,7 @@ AboutWindow::AboutWindow()
 	BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
 		.SetInsets(B_USE_WINDOW_SPACING)
 		.Add(title)
+		.Add(version)
 		.Add(subtitle)
 		.Add(new BScrollView("bodyscroll", body, 0, false, true), 1)
 		.AddGroup(B_HORIZONTAL)
