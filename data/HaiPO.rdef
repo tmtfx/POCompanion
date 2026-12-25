@@ -1,4 +1,18 @@
 
+resource app_signature "application/x-vnd.POCompanion-POCompanion";
+
+resource app_version {
+	major  = 1,
+	middle = 0,
+	minor  = 0,
+	variety = 0,
+	internal = 0,
+	short_info = "1.0",
+	long_info = "POCompanion - a native Haiku PO/POT editor"
+};
+
+resource app_flags B_SINGLE_LAUNCH;
+
 resource(1, "BEOS:ICON") #'VICN' array {
 	$"6E636966010500330207BE7CBA77BE7CBA77BB5CBA74BB91BA4FBB81BA76BB94"
 	$"BA43BE9DBA41BBE1BA41BF9FBA41C1A5BA41C0A3BA41C1A4BA49C1A3BA5DC1A4"
