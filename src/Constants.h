@@ -5,7 +5,7 @@
 
 inline constexpr const char* kAppSignature = "application/x-vnd.POCompanion-POCompanion";
 inline constexpr const char* kAppName = "POCompanion";
-inline constexpr const char* kAppVersion = "1.0";
+inline constexpr const char* kAppVersion = "1.1";
 inline constexpr const char* kPoMimeType = "text/x-gettext-translation";
 inline constexpr const char* kPotMimeType = "text/x-gettext-translation-template";
 inline constexpr const char* kSettingsDirName = "POCompanion";
